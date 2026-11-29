@@ -40,12 +40,38 @@ fn append_tagline(first: &mut Vec<Span<'_>>, width: u16, style: ratatui::style::
     }
 }
 
-pub(super) fn new_project_button(area: Rect) -> Option<Rect> {
+fn project_header<'a>(app: &App, p: &Palette) -> Vec<Span<'a>> {
+    let project = app
+        .config
+        .project_dir
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| safe(&name.to_string_lossy()))
+        .unwrap_or_else(|| "none".into());
+    let mut spans = chip(p, Icon::Library, "MODELS", app.candidates.len().to_string());
+    spans.extend(chip(
+        p,
+        Icon::Agent,
+        "AGENT",
+        safe(&app.config.default_agent),
+    ));
+    spans.extend(chip(p, Icon::Project, "ACTIVE PROJECT", project));
+    spans
+}
+
+fn project_button(area: Rect, row: &[Span<'_>]) -> Option<Rect> {
     if area.height < 2 || area.width < 20 {
         return None;
     }
     let width = if area.width >= 60 { 15 } else { 3 };
-    Some(Rect::new(area.right() - width, area.y + 1, width, 1))
+    let used = row.iter().map(Span::width).sum::<usize>();
+    let offset = used.min(usize::from(area.width - width)) as u16;
+    Some(Rect::new(area.x + offset, area.y + 1, width, 1))
+}
+
+pub(super) fn new_project_button(area: Rect, app: &App) -> Option<Rect> {
+    let palette = Palette::new(&super::Theme::default(), app.nerd_icons());
+    project_button(area, &project_header(app, &palette))
 }
 
 pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
@@ -74,37 +100,13 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         },
     ));
     append_tagline(&mut first, area.width, p.dim);
-    let project = app
-        .config
-        .project_dir
-        .as_ref()
-        .and_then(|path| path.file_name())
-        .map(|n| safe(&n.to_string_lossy()))
-        .unwrap_or_else(|| "none".into());
-    let mut second = chip(p, Icon::Library, "MODELS", app.candidates.len().to_string());
-    second.extend(chip(
-        p,
-        Icon::Agent,
-        "AGENT",
-        safe(&app.config.default_agent),
-    ));
-    second.extend(chip(p, Icon::Project, "ACTIVE PROJECT", project));
-    if area.width >= 120 {
-        second.push(Span::styled(
-            if app.nerd_icons() {
-                " NF "
-            } else {
-                " Unicode "
-            },
-            p.dim,
-        ));
-    }
     frame.render_widget(
         Paragraph::new(Line::from(first)).style(p.base),
         Rect::new(area.x, area.y, area.width, area.height.min(1)),
     );
     if area.height >= 2 {
-        let button = new_project_button(area);
+        let second = project_header(app, p);
+        let button = project_button(area, &second);
         let width = button.map_or(area.width, |b| b.x - area.x);
         frame.render_widget(
             Paragraph::new(Line::from(second)).style(p.base),
@@ -117,6 +119,17 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
                 "+"
             };
             frame.render_widget(Paragraph::new(label).centered().style(p.brand), button);
+            if area.width >= 120 {
+                let badge = if app.nerd_icons() {
+                    " NF "
+                } else {
+                    " Unicode "
+                };
+                frame.render_widget(
+                    Paragraph::new(badge).style(p.dim),
+                    Rect::new(button.right(), button.y, area.right() - button.right(), 1),
+                );
+            }
         }
     }
 }
@@ -797,6 +810,22 @@ pub fn aside(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
 mod tagline_tests {
     use super::*;
     use ratatui::style::Style;
+
+    #[test]
+    fn new_project_button_follows_project_text_and_fits_narrow_headers() {
+        let row = [Span::raw("▸ ACTIVE PROJECT  demo")];
+        let width = row[0].width() as u16;
+        for columns in [40, 78, 145] {
+            let area = Rect::new(2, 5, columns, 2);
+            let button = project_button(area, &row).unwrap();
+            assert_eq!(button.x, area.x + width);
+            assert_eq!(button.y, area.y + 1);
+            assert!(button.right() <= area.right());
+        }
+        let narrow = Rect::new(2, 5, 20, 2);
+        let button = project_button(narrow, &row).unwrap();
+        assert_eq!(button.right(), narrow.right());
+    }
 
     #[test]
     fn tagline_ends_at_right_edge() {
