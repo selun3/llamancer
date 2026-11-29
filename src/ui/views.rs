@@ -346,13 +346,25 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                         .join(&item.file.revision)
                         .join(&item.file.name);
                     let path = if app.purge_confirmation {
-                        path.with_file_name(format!("{}.llamancer-quarantine", item.file.name.rsplit('/').next().unwrap_or_default()))
-                    } else { path };
+                        path.with_file_name(format!(
+                            "{}.llamancer-quarantine",
+                            item.file.name.rsplit('/').next().unwrap_or_default()
+                        ))
+                    } else {
+                        path
+                    };
                     lines.push(super::safe(&path.to_string_lossy()));
                 }
             }
         }
-        (if app.purge_confirmation { "Confirm PERMANENT deletion" } else { "Confirm model movement" }, lines.join("\n"))
+        (
+            if app.purge_confirmation {
+                "Confirm PERMANENT deletion"
+            } else {
+                "Confirm model movement"
+            },
+            lines.join("\n"),
+        )
     } else if let Some(editor) = &app.profile_editor {
         let selected = editor.selected();
         let filename = editor
