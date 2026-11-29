@@ -14,6 +14,7 @@ pub struct ProjectPreference {
     pub backend: String,
     pub device: String,
     pub harness: Option<String>,
+    pub ready_at: Option<u64>,
     pub profile: crate::models::profile::Profile,
 }
 
@@ -381,6 +382,7 @@ mod tests {
                 backend: "llama-server".into(),
                 device: "auto".into(),
                 harness: Some("omp".into()),
+                ready_at: Some(1234),
                 profile,
             },
         );
@@ -415,6 +417,7 @@ mod tests {
             backend: "llama-server".into(),
             device: "auto".into(),
             harness: Some("omp".into()),
+            ready_at: Some(1234),
             profile: Default::default(),
         };
         c.project_preferences.insert(first.clone(), pref.clone());
@@ -446,6 +449,7 @@ mod tests {
                 backend: "llama-server".into(),
                 device: "auto".into(),
                 harness: None,
+                ready_at: None,
                 profile,
             },
         );

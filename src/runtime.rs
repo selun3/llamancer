@@ -419,7 +419,7 @@ impl Runtime {
     }
 
     fn observe_project_preference(&mut self) {
-        let Some(pending) = self.pending_project.take() else {
+        let Some(mut pending) = self.pending_project.take() else {
             return;
         };
         let server = &self.app.server;
@@ -450,6 +450,7 @@ impl Runtime {
             self.pending_project = Some(pending);
             return;
         }
+        pending.preference.ready_at = models::library::now();
         let mut next = self.app.config.clone();
         next.project_preferences
             .insert(pending.project, pending.preference);
@@ -704,6 +705,7 @@ impl Runtime {
                         backend: self.app.config.server_binary.clone(),
                         device: self.app.config.device.clone(),
                         harness: agent.then(|| self.app.config.default_agent.clone()),
+                        ready_at: None,
                         profile: self.app.config.effective_profile(&group),
                     },
                 )
@@ -1164,6 +1166,9 @@ impl Runtime {
     fn recall_project_model(&mut self, project: PathBuf, restore_profile: bool) -> io::Result<()> {
         if self.scan.is_some() || self.mutation_active() {
             return Err(io::Error::other("Wait for model scan or file mutation"));
+        }
+        if !project.is_dir() {
+            return Err(io::Error::other("Saved project folder is unavailable"));
         }
         let saved = self
             .app
@@ -2538,6 +2543,18 @@ impl Runtime {
         }
         self.app.inspector_scroll = 0;
         match key {
+            KeyCode::Char('U') => {
+                let project = self
+                    .app
+                    .config
+                    .project_dir
+                    .clone()
+                    .ok_or_else(|| io::Error::other("Select an active project first"))?;
+                self.recall_project_model(project, true)?;
+                self.app
+                    .notice
+                    .push_str(" Conversation history is handled by the agent.");
+            }
             KeyCode::Char('V') => {
                 self.ensure_quarantine_idle()?;
                 let group = self

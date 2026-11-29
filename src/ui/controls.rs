@@ -300,6 +300,17 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
     }
     if app.tab == 0
         && app.projects.is_none()
+        && !app.details
+        && app
+            .config
+            .project_dir
+            .as_ref()
+            .is_some_and(|project| app.config.saved_project(project).is_some())
+    {
+        items.insert(0, ("Reopen last model".into(), Key(Char('U'))));
+    }
+    if app.tab == 0
+        && app.projects.is_none()
         && app.selected().is_some_and(|g| {
             app.downloads
                 .as_ref()
