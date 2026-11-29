@@ -49,6 +49,7 @@ pub struct Runtime {
     ready_models: std::collections::HashSet<PathBuf>,
     pending_agent: Option<(Option<String>, std::time::Instant, bool)>,
     probe: Option<Job<()>>,
+    hub_connection: Option<Job<crate::huggingface::ConnectionStatus>>,
     probe_attempted: bool,
     auto_release: std::collections::HashSet<AgentScope>,
     release_pending: std::collections::HashSet<AgentScope>,
@@ -87,6 +88,7 @@ impl Runtime {
             ready_models: Default::default(),
             pending_agent: None,
             probe: None,
+            hub_connection: None,
             probe_attempted: false,
             auto_release: Default::default(),
             release_pending: Default::default(),
@@ -97,6 +99,7 @@ impl Runtime {
     }
     pub fn active(&self) -> bool {
         self.probe.is_some()
+            || self.hub_connection.is_some()
             || self.folder_picker.is_some()
             || self.scan.is_some()
             || self.backend.is_some()
@@ -106,6 +109,15 @@ impl Runtime {
     }
     pub fn tick(&mut self) {
         self.app.activity_frame = self.app.activity_frame.wrapping_add(1);
+        if let Some(result) = self.hub_connection.as_mut().and_then(|job| job.poll()) {
+            if let Some(job) = self.hub_connection.take() {
+                job.finish();
+            }
+            self.app.hub_connection_busy = false;
+            let status = result.unwrap_or(crate::huggingface::ConnectionStatus::Unavailable);
+            self.app.hub_connection_status = Some(status);
+            self.app.notice = status.label().into();
+        }
         if let Some((_, job)) = self.folder_picker.as_mut() {
             if let Some(result) = job.poll() {
                 if let Some((field, job)) = self.folder_picker.take() {
@@ -836,6 +848,10 @@ impl Runtime {
             .record(crate::diagnostics::Event::InputFailed, None);
     }
     pub fn shutdown(&mut self) -> io::Result<()> {
+        if let Some(job) = self.hub_connection.take() {
+            job.cancel();
+            job.finish();
+        }
         if let Some((_, job)) = self.folder_picker.take() {
             job.cancel();
             job.finish();
@@ -1811,7 +1827,7 @@ impl Runtime {
             1 => self.discovery_key(key.code)?,
             2 => self.download_key(key.code)?,
             3 => return self.server_key(key.code),
-            4 => self.settings_key(key.code),
+            4 => self.settings_key(key.code)?,
             _ => {}
         }
         Ok(Effect::None)
@@ -2061,7 +2077,8 @@ impl Runtime {
             KeyCode::Enter => {
                 if *field == Field::HuggingFaceToken {
                     // Avoid rotating credentials during active transfers or discovery.
-                    if self.app.discovery.busy()
+                    if self.app.hub_connection_busy
+                        || self.app.discovery.busy()
                         || self.app.downloads.as_ref().is_some_and(|d| d.busy())
                     {
                         return Err(io::Error::other(
@@ -2078,6 +2095,7 @@ impl Runtime {
                         self.app.notice =
                             "Hugging Face token saved privately (not connection-tested)".into();
                     }
+                    self.app.hub_connection_status = None;
                     self.app.edit = None;
                     return Ok(());
                 }
@@ -2133,8 +2151,17 @@ impl Runtime {
         }
         Ok(())
     }
-    fn settings_key(&mut self, key: KeyCode) {
+    fn settings_key(&mut self, key: KeyCode) -> io::Result<()> {
         match key {
+            KeyCode::Char('t') if Field::ALL[self.app.setting] == Field::HuggingFaceToken => {
+                if self.hub_connection.is_none() {
+                    self.hub_connection =
+                        Some(Job::start(|_| crate::huggingface::test_connection())?);
+                    self.app.hub_connection_busy = true;
+                    self.app.hub_connection_status = None;
+                    self.app.notice = "Checking Hugging Face authentication…".into();
+                }
+            }
             KeyCode::Up => {
                 self.app.setting = (self.app.setting + Field::ALL.len() - 1) % Field::ALL.len()
             }
@@ -2149,6 +2176,7 @@ impl Runtime {
             }
             _ => {}
         }
+        Ok(())
     }
     fn mutation_active(&self) -> bool {
         self.app.downloads.as_ref().is_some_and(|d| d.mutating())

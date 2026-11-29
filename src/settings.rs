@@ -126,7 +126,7 @@ impl Field {
             Self::Agent=>"Optional coding agent: omp, pi, pi-native or custom.",
             Self::AgentTerminal=>"new-window opens independent Kitty; current is an explicit foreground alternative.",
             Self::Endpoint=>"Local default: http://127.0.0.1:8080. Only change for another server.",
-            Self::HuggingFaceToken=>"Paste a read token from huggingface.co/settings/tokens; Enter saves privately, Ctrl+U clears draft, or type none to remove only Llamancer’s token. Environment HF_TOKEN takes precedence. Not connection-tested.",
+            Self::HuggingFaceToken=>"Paste a read token from huggingface.co/settings/tokens; Enter saves privately, Ctrl+U clears draft, or type none to remove only Llamancer’s token. Environment HF_TOKEN takes precedence. Press t to test the active token (read-only).",
             Self::ApiKeyFile=>"Optional. none is normal for local managed sessions. Use a private key file for external servers.",
             Self::ServerBinary=>"Normally select an installed llama.cpp backend with B rather than typing a path.",
             Self::Device=>"auto lets the backend choose. none forces CPU. B selects a tested GPU.",

@@ -89,6 +89,8 @@ pub struct App {
     pub project_return: Option<Group>,
     pub edit: Option<(Field, String)>,
     pub notice: String,
+    pub hub_connection_busy: bool,
+    pub hub_connection_status: Option<crate::huggingface::ConnectionStatus>,
     pub scanning: bool,
     pub candidates: Vec<Group>,
     pub invalid: Vec<(std::path::PathBuf, std::io::ErrorKind)>,

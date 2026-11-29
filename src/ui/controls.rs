@@ -279,6 +279,16 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
         _ => return vec![],
     };
     let mut items = items;
+    if app.tab == 4
+        && app.projects.is_none()
+        && crate::settings::Field::ALL[app.setting] == crate::settings::Field::HuggingFaceToken
+    {
+        items = vec![("Edit token".into(), Key(Enter))];
+        if !app.hub_connection_busy {
+            items.push(("Test connection".into(), Key(Char('t'))));
+        }
+        items.push(("Category".into(), Pick(super::choices::Kind::Category)));
+    }
     if app.tab == 0
         && app.projects.is_none()
         && app.selected().is_some_and(|g| {
