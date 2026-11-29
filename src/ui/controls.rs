@@ -279,7 +279,12 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
         _ => return vec![],
     };
     let mut items = items;
-    if app.projects.as_ref().and_then(|p| p.get(app.project_cursor)).is_some_and(|p| app.config.saved_project(p).is_some()) {
+    if app
+        .projects
+        .as_ref()
+        .and_then(|p| p.get(app.project_cursor))
+        .is_some_and(|p| app.config.saved_project(p).is_some())
+    {
         items.insert(1, ("Recall model".into(), Key(Char('r'))));
     }
     if app.tab == 4
