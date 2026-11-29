@@ -290,10 +290,18 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                 let bytes = indices.iter().fold(0u64, |sum, &index| {
                     sum.saturating_add(d.queue.items[index].file.size)
                 });
-                lines.push(format!("{} shards · {:.2} GiB retained", indices.len(), bytes as f64 / 1073741824.0));
+                lines.push(format!(
+                    "{} shards · {:.2} GiB retained",
+                    indices.len(),
+                    bytes as f64 / 1073741824.0
+                ));
                 for index in indices {
                     let item = &d.queue.items[index];
-                    let path = item.root.join(&item.file.repo).join(&item.file.revision).join(&item.file.name);
+                    let path = item
+                        .root
+                        .join(&item.file.repo)
+                        .join(&item.file.revision)
+                        .join(&item.file.name);
                     lines.push(super::safe(&path.to_string_lossy()));
                 }
             }
