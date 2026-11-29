@@ -1242,8 +1242,8 @@ impl Runtime {
         match p.kind {
             Kind::CommandPalette => {
                 use crate::ui::choices::PaletteAction as P;
-                let action = P::from_label(&value)
-                    .ok_or_else(|| io::Error::other("Unknown command"))?;
+                let action =
+                    P::from_label(&value).ok_or_else(|| io::Error::other("Unknown command"))?;
                 match action {
                     P::Library => self.app.dispatch(Action::Select(0)),
                     P::Discover => self.app.dispatch(Action::Select(1)),
@@ -1263,8 +1263,15 @@ impl Runtime {
                     P::Scan => self.scan()?,
                     P::Providers | P::Storage => {
                         self.app.dispatch(Action::Select(4));
-                        let category = if action == P::Providers { "Providers" } else { "Storage" };
-                        self.app.setting = Field::ALL.iter().position(|f| f.category() == category).unwrap_or(0);
+                        let category = if action == P::Providers {
+                            "Providers"
+                        } else {
+                            "Storage"
+                        };
+                        self.app.setting = Field::ALL
+                            .iter()
+                            .position(|f| f.category() == category)
+                            .unwrap_or(0);
                     }
                     P::Help => self.app.dispatch(Action::ToggleHelp),
                 }
@@ -1454,7 +1461,12 @@ impl Runtime {
             return Ok(Effect::None);
         }
         if key.code == KeyCode::Char('k') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            if self.app.picker.as_ref().is_some_and(|p| p.kind == crate::ui::choices::Kind::CommandPalette) {
+            if self
+                .app
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.kind == crate::ui::choices::Kind::CommandPalette)
+            {
                 self.app.picker = None;
             } else if !self.modal() && !self.app.benchmark_open {
                 self.open_picker(crate::ui::choices::Kind::CommandPalette);
