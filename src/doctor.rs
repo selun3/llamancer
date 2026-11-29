@@ -75,6 +75,15 @@ fn report(config: &Config, backend_root: Option<&Path>, path: Option<&OsStr>) ->
             "Install separately if needed.",
         );
     }
+    lines.push("Harness inventory (metadata only; no executable launched):".into());
+    for (entry, presence) in crate::agents::registry::inventory(|name| executable(name, path)) {
+        lines.push(format!(
+            "  {}: {} · {}",
+            entry.label,
+            presence.label(),
+            entry.stage.label()
+        ));
+    }
     lines.push("Managed backend receipts (not runtime probes):".into());
     if let Some(root) = backend_root {
         for release in backends::RELEASES {
@@ -136,6 +145,9 @@ mod tests {
             Some(tmp.path().as_os_str())
         ));
         assert!(executable(binary.to_str().unwrap(), None));
+        let candidate = tmp.path().join("opencode");
+        fs::write(&candidate, "not executed").unwrap();
+        fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700)).unwrap();
         let config = Config {
             server_binary: binary.to_string_lossy().into_owned(),
             model_roots: vec![tmp.path().join("missing-private-root")],
@@ -144,6 +156,7 @@ mod tests {
             ..Config::default()
         };
         let result = report(&config, None, Some(tmp.path().as_os_str()));
+        assert!(result.contains("OpenCode: executable found · candidate (not enabled)"));
         assert!(result.contains("OK   Configured inference executable"));
         assert!(result.contains("WARN Model roots/imports present"));
         assert!(!result.contains("private-"));
