@@ -69,12 +69,12 @@ fn token_path() -> Option<std::path::PathBuf> {
         .or_else(|| absolute("XDG_CACHE_HOME").map(|p| p.join("huggingface/token")))
         .or_else(|| absolute("HOME").map(|p| p.join(".cache/huggingface/token")))
 }
-fn valid_token(value: &str) -> Option<String> {
+pub(crate) fn valid_token(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty() && value.len() <= 4096 && value.bytes().all(|b| b.is_ascii_graphic()))
         .then(|| value.to_owned())
 }
-fn cached_token(path: &std::path::Path) -> Option<String> {
+pub(crate) fn cached_token(path: &std::path::Path) -> Option<String> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -97,19 +97,233 @@ fn cached_token(path: &std::path::Path) -> Option<String> {
     }
     valid_token(&text)
 }
+pub(crate) fn managed_directory(
+    root: &std::path::Path,
+    create: bool,
+) -> io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let dir = root.join("credentials");
+    let root_meta = std::fs::symlink_metadata(root)?;
+    let uid = unsafe { libc::geteuid() };
+    if !root_meta.is_dir() || root_meta.uid() != uid || root_meta.mode() & 0o022 != 0 {
+        return Err(io::Error::other(
+            "Unsafe application configuration directory",
+        ));
+    }
+    if create {
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let meta = std::fs::symlink_metadata(&dir)?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "Credential directory must be private and user-owned",
+        ));
+    }
+    Ok(dir)
+}
+
+fn managed_token(root: &std::path::Path) -> Option<String> {
+    cached_token(&managed_directory(root, false).ok()?.join("huggingface"))
+}
+
+/// Dedicated private file; never serialize the credential into ordinary settings.
+pub fn save_managed_token(root: &std::path::Path, value: &str) -> io::Result<()> {
+    save_named_token(root, "huggingface", value)
+}
+
+pub(crate) fn save_named_token(root: &std::path::Path, id: &str, value: &str) -> io::Result<()> {
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || id.is_empty()
+    {
+        return Err(io::Error::other("Invalid credential identifier"));
+    }
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let token = valid_token(value)
+        .ok_or_else(|| io::Error::other("Enter one nonempty ASCII token without whitespace"))?;
+    let dir = managed_directory(root, true)?;
+    let path = dir.join(id);
+    if std::fs::symlink_metadata(&path).is_ok() && cached_token(&path).is_none() {
+        return Err(io::Error::other(
+            "Existing credential file is unsafe; inspect permissions",
+        ));
+    }
+    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(token.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|e| e.error)?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Remove only the credential owned by Llamancer, not HF_TOKEN or CLI cache.
+pub fn remove_managed_token(root: &std::path::Path) -> io::Result<()> {
+    remove_named_token(root, "huggingface")
+}
+
+pub(crate) fn remove_named_token(root: &std::path::Path, id: &str) -> io::Result<()> {
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || id.is_empty()
+    {
+        return Err(io::Error::other("Invalid credential identifier"));
+    }
+    let dir = match managed_directory(root, false) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let path = dir.join(id);
+    if std::fs::symlink_metadata(&path).is_ok() && cached_token(&path).is_none() {
+        return Err(io::Error::other(
+            "Existing credential file is unsafe; inspect permissions",
+        ));
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => std::fs::File::open(dir)?.sync_all(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn implicit_disabled() -> bool {
+    std::env::var("HF_HUB_DISABLE_IMPLICIT_TOKEN")
+        .is_ok_and(|v| matches!(v.to_ascii_uppercase().as_str(), "1" | "ON" | "YES" | "TRUE"))
+}
+
+pub fn token_status() -> &'static str {
+    if let Ok(value) = std::env::var("HF_TOKEN") {
+        return if valid_token(&value).is_some() {
+            "Environment token (not tested)"
+        } else {
+            "Invalid environment token"
+        };
+    }
+    if crate::config::config_dir()
+        .ok()
+        .and_then(|root| managed_token(&root))
+        .is_some()
+    {
+        return "Saved in Llamancer (not tested)";
+    }
+    if !implicit_disabled() && token_path().and_then(|path| cached_token(&path)).is_some() {
+        return "HF CLI cache (not tested)";
+    }
+    "Not configured"
+}
+
 fn hub_token() -> Option<String> {
-    // HF_TOKEN is an explicit user-supplied credential. The implicit-token
-    // opt-out applies to credentials discovered in the local cache.
+    // An explicitly supplied environment token overrides the application token.
     if let Ok(value) = std::env::var("HF_TOKEN") {
         return valid_token(&value);
     }
-    if std::env::var("HF_HUB_DISABLE_IMPLICIT_TOKEN")
-        .is_ok_and(|v| matches!(v.to_ascii_uppercase().as_str(), "1" | "ON" | "YES" | "TRUE"))
+    if let Some(token) = crate::config::config_dir()
+        .ok()
+        .and_then(|root| managed_token(&root))
     {
+        return Some(token);
+    }
+    if implicit_disabled() {
         return None;
     }
     cached_token(&token_path()?)
 }
+
+/// Only the explicitly spawned official HF CLI receives the same selected token.
+/// Do not mutate process-global environment or expose the token in argv.
+pub fn configure_cli_auth(command: &mut std::process::Command) {
+    if let Some(token) = hub_token() {
+        command.env("HF_TOKEN", token);
+        command.env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "0");
+    } else {
+        command.env_remove("HF_TOKEN");
+        command.env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1");
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStatus {
+    Authenticated,
+    MissingToken,
+    Rejected,
+    RateLimited,
+    Unavailable,
+    UnexpectedResponse,
+}
+
+impl ConnectionStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Authenticated => "Authenticated; gated-model access not verified",
+            Self::MissingToken => "No usable Hugging Face token configured",
+            Self::Rejected => "Token rejected or access denied",
+            Self::RateLimited => "Hub rate limited; retry later",
+            Self::Unavailable => "Hub unavailable; retry later",
+            Self::UnexpectedResponse => "Unexpected Hub response",
+        }
+    }
+}
+
+fn classify_connection_status(code: u16) -> ConnectionStatus {
+    match code {
+        401 | 403 => ConnectionStatus::Rejected,
+        429 => ConnectionStatus::RateLimited,
+        408 | 500..=599 => ConnectionStatus::Unavailable,
+        _ => ConnectionStatus::UnexpectedResponse,
+    }
+}
+
+/// Explicit, read-only authentication check. No response body or account
+/// information is returned to the UI. Do not follow redirects.
+pub fn test_connection() -> io::Result<ConnectionStatus> {
+    let Some(token) = hub_token() else {
+        return Ok(ConnectionStatus::MissingToken);
+    };
+    let http = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .redirects(0)
+        .build();
+    let result = http
+        .get("https://huggingface.co/api/whoami-v2")
+        .set("Authorization", &format!("Bearer {token}"))
+        .call();
+    Ok(match result {
+        Ok(response) if response.status() == 200 => {
+            let mut body = Vec::new();
+            if response
+                .into_reader()
+                .take(65537)
+                .read_to_end(&mut body)
+                .is_ok()
+                && body.len() <= 65536
+                && serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .map(|v| !v.is_empty())
+                    })
+                    == Some(true)
+            {
+                ConnectionStatus::Authenticated
+            } else {
+                ConnectionStatus::UnexpectedResponse
+            }
+        }
+        Ok(response) => classify_connection_status(response.status()),
+        Err(ureq::Error::Status(code, _)) => classify_connection_status(code),
+        Err(ureq::Error::Transport(_)) => ConnectionStatus::Unavailable,
+    })
+}
+
 fn hub_origin(url: &Url) -> bool {
     url.scheme() == "https"
         && url.host_str() == Some("huggingface.co")
@@ -442,6 +656,65 @@ mod tests {
             sha256: None,
         }
     }
+    #[test]
+    fn connection_failures_are_classified_without_account_details() {
+        for (code, expected) in [
+            (401, ConnectionStatus::Rejected),
+            (403, ConnectionStatus::Rejected),
+            (429, ConnectionStatus::RateLimited),
+            (503, ConnectionStatus::Unavailable),
+            (302, ConnectionStatus::UnexpectedResponse),
+        ] {
+            assert_eq!(classify_connection_status(code), expected);
+            assert!(!expected.label().contains("token="));
+        }
+    }
+
+    #[test]
+    fn application_token_is_private_replaceable_and_separate() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        let external = root.path().join("external");
+        std::fs::write(&external, "synthetic_external").unwrap();
+        save_managed_token(root.path(), "hf_fixture_one").unwrap();
+        let path = root.path().join("credentials/huggingface");
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            managed_token(root.path()).as_deref(),
+            Some("hf_fixture_one")
+        );
+        assert!(save_managed_token(root.path(), "invalid token").is_err());
+        assert_eq!(
+            managed_token(root.path()).as_deref(),
+            Some("hf_fixture_one")
+        );
+        save_managed_token(root.path(), "hf_fixture_two").unwrap();
+        assert_eq!(
+            managed_token(root.path()).as_deref(),
+            Some("hf_fixture_two")
+        );
+        remove_managed_token(root.path()).unwrap();
+        assert!(managed_token(root.path()).is_none());
+        assert_eq!(
+            std::fs::read_to_string(&external).unwrap(),
+            "synthetic_external"
+        );
+        std::os::unix::fs::symlink(&external, &path).unwrap();
+        assert!(save_managed_token(root.path(), "hf_fixture_three").is_err());
+        assert!(remove_managed_token(root.path()).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&external).unwrap(),
+            "synthetic_external"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::set_permissions(
+            root.path().join("credentials"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        assert!(save_managed_token(root.path(), "hf_fixture_four").is_err());
+    }
+
     #[test]
     fn cached_token_requires_private_bounded_regular_file() {
         use std::{

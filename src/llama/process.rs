@@ -238,6 +238,10 @@ pub struct Owned {
     logs: Arc<Mutex<VecDeque<String>>>,
 }
 impl Owned {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn start(binary: &str, args: &[OsString]) -> io::Result<Self> {
         let backend_lock = crate::backends::execution_lock(Path::new(binary))?;
         let mut cmd = Command::new(binary);

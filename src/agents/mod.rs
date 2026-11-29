@@ -1,4 +1,10 @@
 //! Non-invasive coding-agent launch plans; no shell interpolation or config rewrites.
+
+pub mod credentials;
+pub mod opencode;
+pub mod registry;
+pub mod team;
+
 use crate::llama::client::endpoint;
 use std::{ffi::OsString, io, path::PathBuf, process::Command, sync::Arc};
 // Clear endpoint-specific inherited credentials before injecting the selected

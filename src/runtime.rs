@@ -2,7 +2,7 @@
 use crate::backends::{self, Kind};
 use crate::{
     agents::{AgentAdapter, Custom, LaunchPlan, Native, Pi},
-    app::{Action, App},
+    app::{Action, App, LaunchProgress, LaunchStage},
     config::{self, Config},
     jobs::Job,
     models::{self, Scan},
@@ -37,6 +37,13 @@ pub struct AgentScope {
     generation: u64,
     model: Option<String>,
 }
+struct PendingProjectPreference {
+    project: PathBuf,
+    preference: config::ProjectPreference,
+    generation: u64,
+    deadline: std::time::Instant,
+}
+
 pub struct Runtime {
     pub app: App,
     pub theme: Theme,
@@ -45,8 +52,15 @@ pub struct Runtime {
     scan: Option<Job<Scan>>,
     folder_picker: Option<(Field, Job<Option<PathBuf>>)>,
     rescan_pending: bool,
+    ready_generation: Option<u64>,
+    ready_models: std::collections::HashSet<PathBuf>,
     pending_agent: Option<(Option<String>, std::time::Instant, bool)>,
+    pending_project: Option<PendingProjectPreference>,
     probe: Option<Job<()>>,
+    resource_job: Option<Job<crate::llama::telemetry::Sample>>,
+    resource_generation: u64,
+    resource_last: Option<std::time::Instant>,
+    hub_connection: Option<Job<crate::huggingface::ConnectionStatus>>,
     probe_attempted: bool,
     auto_release: std::collections::HashSet<AgentScope>,
     release_pending: std::collections::HashSet<AgentScope>,
@@ -81,8 +95,15 @@ impl Runtime {
             scan: None,
             folder_picker: None,
             rescan_pending: false,
+            ready_generation: None,
+            ready_models: Default::default(),
             pending_agent: None,
+            pending_project: None,
             probe: None,
+            resource_job: None,
+            resource_generation: 0,
+            resource_last: None,
+            hub_connection: None,
             probe_attempted: false,
             auto_release: Default::default(),
             release_pending: Default::default(),
@@ -91,8 +112,45 @@ impl Runtime {
             diagnostics,
         })
     }
+    fn resource_due(&self) -> bool {
+        self.resource_last
+            .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(2))
+    }
+
+    fn update_resources(&mut self) {
+        if let Some(result) = self.resource_job.as_mut().and_then(|job| job.poll()) {
+            if let Some(job) = self.resource_job.take() {
+                job.finish();
+            }
+            if let Ok(mut sample) = result {
+                if self.resource_generation != self.app.server.generation
+                    || sample.owned_pid != self.app.server.owned_pid()
+                {
+                    sample.server_rss = None;
+                    sample.owned_pid = None;
+                }
+                self.app.resources = Some(sample);
+            }
+        }
+        if let Some(sample) = self.app.resources.as_mut() {
+            if sample.owned_pid != self.app.server.owned_pid() {
+                sample.server_rss = None;
+                sample.owned_pid = None;
+            }
+        }
+        if self.app.tab == 3 && self.resource_job.is_none() && self.resource_due() {
+            self.resource_last = Some(std::time::Instant::now());
+            self.resource_generation = self.app.server.generation;
+            let pid = self.app.server.owned_pid();
+            self.resource_job = Job::start(move |_| Ok(crate::llama::telemetry::sample(pid))).ok();
+        }
+    }
+
     pub fn active(&self) -> bool {
         self.probe.is_some()
+            || self.resource_job.is_some()
+            || (self.app.tab == 3 && self.resource_due())
+            || self.hub_connection.is_some()
             || self.folder_picker.is_some()
             || self.scan.is_some()
             || self.backend.is_some()
@@ -102,6 +160,15 @@ impl Runtime {
     }
     pub fn tick(&mut self) {
         self.app.activity_frame = self.app.activity_frame.wrapping_add(1);
+        if let Some(result) = self.hub_connection.as_mut().and_then(|job| job.poll()) {
+            if let Some(job) = self.hub_connection.take() {
+                job.finish();
+            }
+            self.app.hub_connection_busy = false;
+            let status = result.unwrap_or(crate::huggingface::ConnectionStatus::Unavailable);
+            self.app.hub_connection_status = Some(status);
+            self.app.notice = status.label().into();
+        }
         if let Some((_, job)) = self.folder_picker.as_mut() {
             if let Some(result) = job.poll() {
                 if let Some((field, job)) = self.folder_picker.take() {
@@ -143,8 +210,15 @@ impl Runtime {
                     }
                     Ok(BackendResult::Select(path, device)) => {
                         let mut next = self.app.config.clone();
-                        next.server_binary = path.to_string_lossy().into_owned();
-                        next.device = device;
+                        let previous_verified =
+                            self.app.backend_root.as_ref().is_some_and(|root| {
+                                backends::installed_asset(root, &next.server_binary).is_some()
+                            });
+                        next.select_backend(
+                            path.to_string_lossy().into_owned(),
+                            device,
+                            previous_verified,
+                        );
                         match self.persist(next) {
                             Ok(()) => {
                                 "Backend selected. Return to Server or Library to start inference."
@@ -159,6 +233,9 @@ impl Runtime {
         }
 
         self.app.server.tick(&self.app.config);
+        self.update_resources();
+        self.observe_ready_models();
+        self.observe_project_preference();
         self.release_finished();
         self.app.discovery.tick();
         if let Some(d) = self.app.downloads.as_mut() {
@@ -199,6 +276,7 @@ impl Runtime {
                             .app
                             .config
                             .filter_groups(models::group::group(scan.candidates));
+                        self.refresh_download_activity();
                         self.app.model_cursor = previous
                             .as_ref()
                             .and_then(|id| {
@@ -234,6 +312,154 @@ impl Runtime {
             }
         }
     }
+    // Sync only on a completed scan, not on each render. Queue history remains
+    // the source of truth for downloads, including archived records.
+    fn refresh_download_activity(&mut self) {
+        let Some(downloads) = self.app.downloads.as_ref() else {
+            return;
+        };
+        let mut next = self.app.config.clone();
+        for group in &self.app.candidates {
+            let id = models::library::identity(group);
+            let completed_at = downloads
+                .hub_origin(group)
+                .and_then(|origin| origin.completed_at);
+            let old = next.model_activity.get(&id).copied().unwrap_or_default();
+            let updated = old.with_download(completed_at);
+            if updated == models::library::Activity::default() {
+                next.model_activity.remove(&id);
+            } else {
+                next.model_activity.insert(id, updated);
+            }
+        }
+        if next.model_activity != self.app.config.model_activity {
+            if let Err(error) = self.persist(next) {
+                self.app.notice = format!("Download activity not saved: {error}");
+            }
+        }
+    }
+
+    fn record_model_ready(&mut self, paths: &[PathBuf]) {
+        let Some(now) = models::library::now() else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let previous = self.app.selected().map(models::library::identity);
+        let mut next = self.app.config.clone();
+        for path in paths {
+            let activity = next.model_activity.entry(path.clone()).or_default();
+            activity.last_ready = activity.last_ready.max(Some(now));
+        }
+        if next.model_activity == self.app.config.model_activity {
+            return;
+        }
+        if let Err(error) = self.persist(next) {
+            self.app.notice = format!("Model activity not saved: {error}");
+            return;
+        }
+        self.restore_model_selection(previous);
+    }
+
+    fn restore_model_selection(&mut self, previous: Option<PathBuf>) {
+        if let Some(index) = previous.and_then(|id| {
+            self.app
+                .visible()
+                .iter()
+                .position(|&i| models::library::identity(&self.app.candidates[i]) == id)
+        }) {
+            self.app.model_cursor = index;
+        } else {
+            self.app.clamp_cursor();
+        }
+    }
+
+    fn observe_ready_models(&mut self) {
+        let server = &self.app.server;
+        if !server.owns_server() {
+            self.ready_generation = None;
+            self.ready_models.clear();
+            return;
+        }
+        if self.ready_generation != Some(server.generation) {
+            self.ready_generation = Some(server.generation);
+            self.ready_models.clear();
+        }
+        // A missing snapshot during refresh is not an unload. Only a confirmed
+        // healthy snapshot can establish a readiness transition.
+        let Some(snapshot) = server.snapshot.as_ref() else {
+            return;
+        };
+        let mut retained = std::collections::HashSet::new();
+        let mut newly_ready = Vec::new();
+        for group in &self.app.candidates {
+            let ready = if snapshot.router {
+                let id = crate::llama::router::id(group);
+                snapshot
+                    .models
+                    .iter()
+                    .find(|model| model.id == id)
+                    .map(|model| model.state())
+            } else if server.is_single_model(group) && !snapshot.models.is_empty() {
+                Some("loaded")
+            } else {
+                None
+            };
+            if matches!(ready, Some("loaded" | "sleeping")) {
+                let identity = models::library::identity(group);
+                if ready == Some("loaded") && !self.ready_models.contains(&identity) {
+                    newly_ready.push(identity.clone());
+                }
+                retained.insert(identity);
+            }
+        }
+        self.ready_models = retained;
+        self.record_model_ready(&newly_ready);
+    }
+
+    fn observe_project_preference(&mut self) {
+        let Some(pending) = self.pending_project.take() else {
+            return;
+        };
+        let server = &self.app.server;
+        if server.generation != pending.generation
+            || !server.active()
+            || std::time::Instant::now() >= pending.deadline
+        {
+            return;
+        }
+        let ready = server.snapshot.as_ref().is_some_and(|snapshot| {
+            self.app
+                .candidates
+                .iter()
+                .find(|group| models::library::identity(group) == pending.preference.model)
+                .is_some_and(|group| {
+                    if snapshot.router {
+                        let id = crate::llama::router::id(group);
+                        snapshot
+                            .models
+                            .iter()
+                            .any(|model| model.id == id && model.state() == "loaded")
+                    } else {
+                        server.is_single_model(group) && !snapshot.models.is_empty()
+                    }
+                })
+        });
+        if server.busy() || !server.owns_server() || !ready {
+            self.pending_project = Some(pending);
+            return;
+        }
+        let mut next = self.app.config.clone();
+        next.project_preferences
+            .insert(pending.project, pending.preference);
+        if next != self.app.config {
+            if let Err(error) = self.persist(next) {
+                self.app.notice = format!("Project preferences not saved: {error}");
+            }
+        }
+    }
+
     /// Only the explicit launch confirmation can arm this continuation.
     pub fn poll_launch(&mut self) -> io::Result<Effect> {
         let Some((target, deadline, exclusive)) = self.pending_agent.as_ref() else {
@@ -254,6 +480,7 @@ impl Runtime {
             }
             self.app.probe_warning = None;
             self.app.launching_agent = false;
+            self.app.launch_progress = None;
             let status = server.status.clone();
             if exclusive {
                 self.window_closed(Some(scope));
@@ -261,6 +488,11 @@ impl Runtime {
             return Err(io::Error::other(format!(
                 "Agent launch cancelled: {status}"
             )));
+        }
+        if let Some(progress) = self.app.launch_progress.as_mut() {
+            if server.owns_server() && progress.stage == LaunchStage::Preparing {
+                progress.stage = LaunchStage::WaitingForModel;
+            }
         }
         if server.busy() || !server.owns_server() {
             return Ok(Effect::None);
@@ -306,6 +538,9 @@ impl Runtime {
                 if let Some((_, deadline, _)) = self.pending_agent.as_mut() {
                     *deadline = std::time::Instant::now() + std::time::Duration::from_secs(190);
                 }
+                if let Some(progress) = self.app.launch_progress.as_mut() {
+                    progress.stage = LaunchStage::CheckingTools;
+                }
                 self.app.notice = "Checking tool arguments (no commands executed)…".into();
                 return Ok(Effect::None);
             }
@@ -324,6 +559,9 @@ impl Runtime {
             }
         }
         let (target, _, exclusive) = self.pending_agent.take().unwrap();
+        if let Some(progress) = self.app.launch_progress.as_mut() {
+            progress.stage = LaunchStage::OpeningWindow;
+        }
         self.app.launching_agent = false;
         if let Some(id) = target {
             self.app.server.select_id(&id)?;
@@ -332,8 +570,11 @@ impl Runtime {
         }
         let scope = self.agent_scope();
         let result = self.launch_agent(crate::agents::TerminalMode::NewWindow);
-        if result.is_err() && exclusive {
-            self.window_closed(scope);
+        if result.is_err() {
+            self.app.launch_progress = None;
+            if exclusive {
+                self.window_closed(scope);
+            }
         }
         result
     }
@@ -404,6 +645,7 @@ impl Runtime {
             return Err(io::Error::other("Wait for model quarantine"));
         }
         let agent = self.app.launch_cursor == 0;
+        let model_name = group.name.clone();
         if agent {
             if self.app.config.default_agent == "omp" {
                 self.app
@@ -448,6 +690,24 @@ impl Runtime {
                 )));
             }
         }
+        let preference = self
+            .app
+            .config
+            .project_dir
+            .as_ref()
+            .filter(|p| p.is_dir())
+            .map(|p| {
+                (
+                    p.clone(),
+                    config::ProjectPreference {
+                        model: identity.clone(),
+                        backend: self.app.config.server_binary.clone(),
+                        device: self.app.config.device.clone(),
+                        harness: agent.then(|| self.app.config.default_agent.clone()),
+                        profile: self.app.config.effective_profile(&group),
+                    },
+                )
+            });
         self.app.server.cancel_owned_refresh();
         let mut exclusive = false;
         let target = if self.app.server.owns_server()
@@ -505,6 +765,16 @@ impl Runtime {
             exclusive = true;
             None
         };
+        // Reusing an already-ready managed model is also explicit activity.
+        if !exclusive && self.ready_models.contains(&identity) {
+            self.record_model_ready(&[identity]);
+        }
+        self.pending_project = preference.map(|(project, preference)| PendingProjectPreference {
+            project,
+            preference,
+            generation: self.app.server.generation,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(120),
+        });
         self.app.tab = 3;
         let scope = AgentScope {
             generation: self.app.server.generation,
@@ -526,6 +796,13 @@ impl Runtime {
                 exclusive,
             ));
             self.app.launching_agent = true;
+            self.app.launch_progress = Some(LaunchProgress {
+                model: model_name,
+                backend: self.app.config.server_binary.clone(),
+                agent: self.app.config.default_agent.clone(),
+                started: std::time::Instant::now(),
+                stage: LaunchStage::Preparing,
+            });
             self.app.notice =
                 "Starting model; agent opens in a new window when ready. Esc cancels agent launch."
                     .into();
@@ -697,6 +974,14 @@ impl Runtime {
             .record(crate::diagnostics::Event::InputFailed, None);
     }
     pub fn shutdown(&mut self) -> io::Result<()> {
+        if let Some(job) = self.resource_job.take() {
+            job.cancel();
+            job.finish();
+        }
+        if let Some(job) = self.hub_connection.take() {
+            job.cancel();
+            job.finish();
+        }
         if let Some((_, job)) = self.folder_picker.take() {
             job.cancel();
             job.finish();
@@ -727,6 +1012,7 @@ impl Runtime {
             || self.app.backend_open
             || self.app.setup_open
             || self.app.projects.is_some()
+            || self.app.new_project.is_some()
             || self.app.fit_report.is_some()
             || self.app.download_destination.is_some()
             || self.app.show_invalid
@@ -829,6 +1115,38 @@ impl Runtime {
             _ => {}
         }
     }
+    pub fn open_new_project(&mut self) -> io::Result<()> {
+        if self.modal() {
+            return Ok(());
+        }
+        if self.app.config.workspace_root.is_none() {
+            return Err(io::Error::other("Set workspace root in Settings first"));
+        }
+        self.blur_search();
+        self.app.notice.clear();
+        self.app.new_project = Some(String::new());
+        Ok(())
+    }
+
+    fn create_project(&mut self, name: &str) -> io::Result<()> {
+        let root = self
+            .app
+            .config
+            .workspace_root
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Set workspace root first"))?;
+        let path = crate::workspace::create(root, name)?;
+        let mut next = self.app.config.clone();
+        next.project_dir = Some(path);
+        if let Err(error) = self.persist(next) {
+            return Err(io::Error::other(format!(
+                "Folder created but selection not saved; select it with P: {error}"
+            )));
+        }
+        self.app.notice = "New project created and selected".into();
+        Ok(())
+    }
+
     pub fn open_projects(&mut self) -> io::Result<()> {
         let root =
             self.app.config.workspace_root.as_ref().ok_or_else(|| {
@@ -845,6 +1163,64 @@ impl Runtime {
         self.app.notice.clear();
         Ok(())
     }
+    /// Recall an exact saved model without restoring global settings or starting inference.
+    fn recall_project_model(&mut self, project: PathBuf) -> io::Result<()> {
+        if self.scan.is_some() || self.mutation_active() {
+            return Err(io::Error::other("Wait for model scan or file mutation"));
+        }
+        let saved = self
+            .app
+            .config
+            .saved_project(&project)
+            .cloned()
+            .ok_or_else(|| io::Error::other("No saved model for this project"))?;
+        let group = self
+            .app
+            .candidates
+            .iter()
+            .find(|g| models::library::identity(g) == saved.model && g.runnable())
+            .ok_or_else(|| {
+                io::Error::other("Saved model unavailable; scan Library or choose another model")
+            })?;
+        if self
+            .app
+            .downloads
+            .as_ref()
+            .is_some_and(|d| d.integrity_problem(group))
+        {
+            return Err(io::Error::other(
+                "Saved model failed integrity audit; verify it first",
+            ));
+        }
+        let profile_changed = self.app.config.effective_profile(group) != saved.profile;
+        let backend_changed = self.app.config.server_binary != saved.backend
+            || self.app.config.device != saved.device;
+        let agent_changed = saved
+            .harness
+            .as_ref()
+            .is_some_and(|h| h != &self.app.config.default_agent);
+        let mut next = self.app.config.clone();
+        next.project_dir = Some(project);
+        self.persist(next)?;
+        self.app.projects = None;
+        self.app.project_return = None;
+        self.app.dispatch(Action::Select(0));
+        self.app.query.clear();
+        self.app.only_favorites = false;
+        self.restore_model_selection(Some(saved.model));
+        self.open_launch()?;
+        if saved.harness.is_none() {
+            self.app.launch_cursor = 1;
+        }
+        self.app.notice = if profile_changed || backend_changed || agent_changed {
+            "Saved model selected; current backend/agent/profile differ. Review before launching."
+        } else {
+            "Saved model selected; review and confirm launch."
+        }
+        .into();
+        Ok(())
+    }
+
     fn close_projects(&mut self) {
         self.app.projects = None;
         if let Some(group) = self.app.project_return.take() {
@@ -918,6 +1294,42 @@ impl Runtime {
             return Ok(());
         };
         match p.kind {
+            Kind::CommandPalette => {
+                use crate::ui::choices::PaletteAction as P;
+                let action =
+                    P::from_label(&value).ok_or_else(|| io::Error::other("Unknown command"))?;
+                match action {
+                    P::Library => self.app.dispatch(Action::Select(0)),
+                    P::Discover => self.app.dispatch(Action::Select(1)),
+                    P::Downloads => self.app.dispatch(Action::Select(2)),
+                    P::Server => self.app.dispatch(Action::Select(3)),
+                    P::Settings => self.app.dispatch(Action::Select(4)),
+                    P::Projects => self.open_projects()?,
+                    P::NewProject => self.open_new_project()?,
+                    P::Backends => {
+                        self.app.dispatch(Action::Select(3));
+                        self.handle_key(KeyEvent::new(KeyCode::Char('B'), KeyModifiers::NONE))?;
+                    }
+                    P::Setup => {
+                        self.app.setup_open = true;
+                        self.app.notice.clear();
+                    }
+                    P::Scan => self.scan()?,
+                    P::Providers | P::Storage => {
+                        self.app.dispatch(Action::Select(4));
+                        let category = if action == P::Providers {
+                            "Providers"
+                        } else {
+                            "Storage"
+                        };
+                        self.app.setting = Field::ALL
+                            .iter()
+                            .position(|f| f.category() == category)
+                            .unwrap_or(0);
+                    }
+                    P::Help => self.app.dispatch(Action::ToggleHelp),
+                }
+            }
             Kind::Sort => {
                 if self.app.discovery.repo.is_some() {
                     self.app.discovery.variant_sort = [
@@ -1002,6 +1414,20 @@ impl Runtime {
                     self.save_context(&value, global)?;
                 }
             }
+            Kind::ClearHistory => {
+                if p.cursor > 0 {
+                    let state = match p.cursor {
+                        1 => Some(crate::downloads::State::Complete),
+                        2 => Some(crate::downloads::State::Failed),
+                        _ => None,
+                    };
+                    self.app
+                        .downloads
+                        .as_mut()
+                        .ok_or_else(|| io::Error::other("Queue unavailable"))?
+                        .clear_history(state)?;
+                }
+            }
             Kind::RetryFresh => {
                 if p.cursor == 1 {
                     self.app
@@ -1059,6 +1485,26 @@ impl Runtime {
             self.app.dispatch(Action::Quit);
             return Ok(Effect::None);
         }
+        if let Some(mut name) = self.app.new_project.take() {
+            match key.code {
+                KeyCode::Esc => self.app.notice.clear(),
+                KeyCode::Enter => {
+                    if let Err(error) = self.create_project(&name) {
+                        self.app.notice = error.to_string();
+                        self.app.new_project = Some(name);
+                    }
+                }
+                _ => {
+                    edit_text(&mut name, key, 255);
+                    self.app.new_project = Some(name);
+                }
+            }
+            return Ok(Effect::None);
+        }
+        if key.code == KeyCode::Char('n') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.open_new_project()?;
+            return Ok(Effect::None);
+        }
         if self.app.folder_browsing {
             if key.code == KeyCode::Esc {
                 if let Some((_, job)) = &self.folder_picker {
@@ -1068,12 +1514,29 @@ impl Runtime {
             }
             return Ok(Effect::None);
         }
+        if key.code == KeyCode::Char('k') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if self
+                .app
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.kind == crate::ui::choices::Kind::CommandPalette)
+            {
+                self.app.picker = None;
+            } else if !self.modal() && !self.app.benchmark_open {
+                self.open_picker(crate::ui::choices::Kind::CommandPalette);
+            }
+            return Ok(Effect::None);
+        }
         if let Some(p) = self.app.picker.as_mut() {
             match key.code {
                 KeyCode::Esc => self.app.picker = None,
                 KeyCode::Up => p.cursor = p.cursor.saturating_sub(1),
                 KeyCode::Down => p.cursor = (p.cursor + 1).min(p.options.len().saturating_sub(1)),
                 KeyCode::Enter => self.apply_picker()?,
+                _ if p.kind == crate::ui::choices::Kind::CommandPalette => {
+                    edit_text(&mut p.query, key, 128);
+                    p.update_palette();
+                }
                 _ => {}
             }
             return Ok(Effect::None);
@@ -1100,6 +1563,8 @@ impl Runtime {
                 }
                 self.app.probe_warning = None;
                 self.app.launching_agent = false;
+                self.app.launch_progress = None;
+                self.pending_project = None;
                 self.app.notice =
                     "Automatic agent launch cancelled; inference remains available.".into();
             }
@@ -1343,6 +1808,45 @@ impl Runtime {
                 KeyCode::Down => {
                     self.app.project_cursor =
                         (self.app.project_cursor + 1).min(projects.len().saturating_sub(1))
+                }
+                KeyCode::Char('r') => {
+                    let root = self
+                        .app
+                        .config
+                        .workspace_root
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("Set workspace root first"))?;
+                    let candidate = projects
+                        .get(self.app.project_cursor)
+                        .ok_or_else(|| io::Error::other("No project selected"))?;
+                    let project = crate::workspace::select(root, candidate)?;
+                    self.recall_project_model(project)?;
+                }
+                KeyCode::Char('F') => {
+                    let root = self
+                        .app
+                        .config
+                        .workspace_root
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("Set workspace root first"))?;
+                    let candidate = projects
+                        .get(self.app.project_cursor)
+                        .ok_or_else(|| io::Error::other("No project selected"))?;
+                    let project = crate::workspace::select(root, candidate)?;
+                    if self
+                        .pending_project
+                        .as_ref()
+                        .is_some_and(|pending| pending.project == project)
+                    {
+                        return Err(io::Error::other(
+                            "Wait for the pending model launch before forgetting its record",
+                        ));
+                    }
+                    let mut next = self.app.config.clone();
+                    next.project_preferences.remove(&project);
+                    self.persist(next)?;
+                    self.app.notice =
+                        "Saved project record forgotten; models and files unchanged".into();
                 }
                 KeyCode::Enter => {
                     let root = self
@@ -1604,7 +2108,7 @@ impl Runtime {
             1 => self.discovery_key(key.code)?,
             2 => self.download_key(key.code)?,
             3 => return self.server_key(key.code),
-            4 => self.settings_key(key.code),
+            4 => self.settings_key(key.code)?,
             _ => {}
         }
         Ok(Effect::None)
@@ -1652,7 +2156,7 @@ impl Runtime {
                     self.app.backend_cursor = (self.app.backend_cursor + 1) % Kind::ALL.len();
                     return Ok(());
                 }
-                KeyCode::Char(action @ ('i' | 'd' | 'b')) => {
+                KeyCode::Char(action @ ('i' | 'd' | 'b' | 'Z')) => {
                     self.app.backend_confirmation = Some(action);
                     return Ok(());
                 }
@@ -1682,17 +2186,29 @@ impl Runtime {
                 _ => return Ok(()),
             }
         };
-        let asset = backends::catalog_version(
-            Kind::ALL[self.app.backend_cursor],
-            backends::RELEASES[self.app.backend_version],
-        )
-        .ok_or_else(|| io::Error::other("No official asset for this architecture"))?;
         let root = self
             .app
             .backend_root
             .clone()
             .ok_or_else(|| io::Error::other("No backend storage directory"))?;
-        if matches!(action, 's' | 'd' | 'b')
+        let asset = if action == 'Z' {
+            let previous = self
+                .app
+                .config
+                .previous_backend
+                .as_ref()
+                .ok_or_else(|| io::Error::other("No previous verified backend recorded"))?;
+            backends::installed_asset(&root, &previous.binary).ok_or_else(|| {
+                io::Error::other("Previous backend is missing or no longer verified")
+            })?
+        } else {
+            backends::catalog_version(
+                Kind::ALL[self.app.backend_cursor],
+                backends::RELEASES[self.app.backend_version],
+            )
+            .ok_or_else(|| io::Error::other("No official asset for this architecture"))?
+        };
+        if matches!(action, 's' | 'd' | 'b' | 'Z')
             && (self.app.server.polling()
                 || self.app.server.snapshot.is_some()
                 || self.mutation_active())
@@ -1736,7 +2252,7 @@ impl Runtime {
                     };
                     Ok(BackendResult::Message(message))
                 }
-                's' => {
+                's' | 'Z' => {
                     let output = backends::probe(&binary)?;
                     let device = backends::detected_device(asset.kind, &output)?;
                     Ok(BackendResult::Select(binary, device))
@@ -1852,6 +2368,43 @@ impl Runtime {
                 }
             }
             KeyCode::Enter => {
+                if let Field::ProviderToken(provider) = *field {
+                    if input.trim() == "none" {
+                        crate::agents::credentials::remove(&self.root, provider)?;
+                        self.app.notice =
+                            "Saved provider key removed; external credentials unchanged".into();
+                    } else {
+                        crate::agents::credentials::save(&self.root, provider, input)?;
+                        self.app.notice =
+                            "Provider key saved privately (not connection-tested)".into();
+                    }
+                    self.app.edit = None;
+                    return Ok(());
+                }
+                if *field == Field::HuggingFaceToken {
+                    // Avoid rotating credentials during active transfers or discovery.
+                    if self.app.hub_connection_busy
+                        || self.app.discovery.busy()
+                        || self.app.downloads.as_ref().is_some_and(|d| d.busy())
+                    {
+                        return Err(io::Error::other(
+                            "Wait for active Hub requests before changing credentials",
+                        ));
+                    }
+                    if input.trim() == "none" {
+                        crate::huggingface::remove_managed_token(&self.root)?;
+                        self.app.notice =
+                            "Llamancer Hugging Face token removed; external credentials unchanged"
+                                .into();
+                    } else {
+                        crate::huggingface::save_managed_token(&self.root, input)?;
+                        self.app.notice =
+                            "Hugging Face token saved privately (not connection-tested)".into();
+                    }
+                    self.app.hub_connection_status = None;
+                    self.app.edit = None;
+                    return Ok(());
+                }
                 let (next, theme) = settings::apply(&self.app.config, *field, input, &self.root)?;
                 let credential_cleared = self.app.config.api_key_file.is_some()
                     && next.api_key_file.is_none()
@@ -1904,8 +2457,17 @@ impl Runtime {
         }
         Ok(())
     }
-    fn settings_key(&mut self, key: KeyCode) {
+    fn settings_key(&mut self, key: KeyCode) -> io::Result<()> {
         match key {
+            KeyCode::Char('t') if Field::ALL[self.app.setting] == Field::HuggingFaceToken => {
+                if self.hub_connection.is_none() {
+                    self.hub_connection =
+                        Some(Job::start(|_| crate::huggingface::test_connection())?);
+                    self.app.hub_connection_busy = true;
+                    self.app.hub_connection_status = None;
+                    self.app.notice = "Checking Hugging Face authentication…".into();
+                }
+            }
             KeyCode::Up => {
                 self.app.setting = (self.app.setting + Field::ALL.len() - 1) % Field::ALL.len()
             }
@@ -1920,6 +2482,7 @@ impl Runtime {
             }
             _ => {}
         }
+        Ok(())
     }
     fn mutation_active(&self) -> bool {
         self.app.downloads.as_ref().is_some_and(|d| d.mutating())
@@ -2045,8 +2608,9 @@ impl Runtime {
                 self.app.details = false;
             }
             KeyCode::Char('s') => {
+                let previous = self.app.selected().map(models::library::identity);
                 self.app.sort = self.app.sort.next();
-                self.app.model_cursor = 0;
+                self.restore_model_selection(previous);
                 self.app.details = false;
             }
             KeyCode::Char('v') => {
@@ -2226,6 +2790,18 @@ impl Runtime {
                 "Stop managed inference before auditing models",
             ));
         }
+        if key == KeyCode::Char('c') {
+            if self.app.downloads.as_ref().is_some_and(|d| !d.busy()) {
+                self.open_picker(crate::ui::choices::Kind::ClearHistory);
+            }
+            return Ok(());
+        }
+        if key == KeyCode::Char('H') {
+            if let Some(d) = self.app.downloads.as_mut().filter(|d| !d.busy()) {
+                d.toggle_history();
+            }
+            return Ok(());
+        }
         if key == KeyCode::Char('F') {
             if self.app.downloads.as_ref().is_some_and(|d| !d.busy()) {
                 self.open_picker(crate::ui::choices::Kind::RetryFresh);
@@ -2239,6 +2815,9 @@ impl Runtime {
                 .downloads
                 .as_ref()
                 .ok_or_else(|| io::Error::other("Queue unavailable"))?;
+            if d.bundles().is_empty() {
+                return Err(io::Error::other("Select a visible downloaded model"));
+            }
             d.quarantine_targets()?;
             self.app.quarantine_confirmation = Some(key == KeyCode::Char('T'));
             return Ok(());

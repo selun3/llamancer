@@ -1,5 +1,5 @@
 //! Draft settings editing. Changes are applied only after validation and persistence.
-use crate::{config::Config, ui::theme::Theme};
+use crate::{agents::team::Provider, config::Config, ui::theme::Theme};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -13,6 +13,8 @@ pub enum Field {
     AgentTerminal,
     Endpoint,
     ApiKeyFile,
+    HuggingFaceToken,
+    ProviderToken(Provider),
     ServerBinary,
     Device,
     DefaultContext,
@@ -28,7 +30,7 @@ pub enum Field {
     RemoveImport,
 }
 impl Field {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 29] = [
         Self::AddRoot,
         Self::DownloadRoot,
         Self::DownloadTransport,
@@ -41,6 +43,16 @@ impl Field {
         Self::DefaultContext,
         Self::Endpoint,
         Self::ApiKeyFile,
+        Self::HuggingFaceToken,
+        Self::ProviderToken(Provider::OpenAi),
+        Self::ProviderToken(Provider::Anthropic),
+        Self::ProviderToken(Provider::Gemini),
+        Self::ProviderToken(Provider::DeepSeek),
+        Self::ProviderToken(Provider::Mistral),
+        Self::ProviderToken(Provider::Xai),
+        Self::ProviderToken(Provider::OpenRouter),
+        Self::ProviderToken(Provider::Groq),
+        Self::ProviderToken(Provider::Qwen),
         Self::Agent,
         Self::AgentTerminal,
         Self::CustomAgent,
@@ -56,6 +68,9 @@ impl Field {
             .enumerate()
             .filter_map(|(i, f)| (f.category() == category).then_some(i))
             .collect()
+    }
+    pub fn secret(self) -> bool {
+        matches!(self, Self::HuggingFaceToken | Self::ProviderToken(_))
     }
     pub fn choices(self) -> &'static [&'static str] {
         match self {
@@ -94,6 +109,19 @@ impl Field {
             Self::AgentTerminal => "Agent terminal",
             Self::Endpoint => "Endpoint",
             Self::ApiKeyFile => "API key file",
+            Self::HuggingFaceToken => "Hugging Face token",
+            Self::ProviderToken(provider) => match provider {
+                Provider::OpenAi => "OpenAI API key",
+                Provider::Anthropic => "Anthropic API key",
+                Provider::Gemini => "Gemini API key",
+                Provider::DeepSeek => "DeepSeek API key",
+                Provider::Mistral => "Mistral API key",
+                Provider::Xai => "xAI API key",
+                Provider::OpenRouter => "OpenRouter API key",
+                Provider::Groq => "Groq API key",
+                Provider::Qwen => "Qwen Cloud API key",
+                _ => "Unsupported API key",
+            },
             Self::ServerBinary => "llama-server executable",
             Self::Device => "GPU device",
             Self::DefaultContext => "Default context",
@@ -123,6 +151,8 @@ impl Field {
             Self::Agent=>"Optional coding agent: omp, pi, pi-native or custom.",
             Self::AgentTerminal=>"new-window opens independent Kitty; current is an explicit foreground alternative.",
             Self::Endpoint=>"Local default: http://127.0.0.1:8080. Only change for another server.",
+            Self::ProviderToken(_)=>"Paste provider API key; Enter saves privately, Ctrl+U clears, or type none to remove only Llamancer’s key. Environment overrides saved keys. Storage only; no provider activated or connection tested.",
+            Self::HuggingFaceToken=>"Paste a read token from huggingface.co/settings/tokens; Enter saves privately, Ctrl+U clears draft, or type none to remove only Llamancer’s token. Environment HF_TOKEN takes precedence. Press t to test the active token (read-only).",
             Self::ApiKeyFile=>"Optional. none is normal for local managed sessions. Use a private key file for external servers.",
             Self::ServerBinary=>"Normally select an installed llama.cpp backend with B rather than typing a path.",
             Self::Device=>"auto lets the backend choose. none forces CPU. B selects a tested GPU.",
@@ -144,6 +174,7 @@ impl Field {
             | Self::RestoreModel => "Storage",
             Self::Agent | Self::AgentTerminal | Self::CustomAgent => "Agent",
             Self::ProjectDir | Self::WorkspaceRoot => "Workspace",
+            Self::HuggingFaceToken | Self::ProviderToken(_) => "Providers",
             _ => "Inference",
         }
     }
@@ -223,6 +254,9 @@ pub fn apply(
     }
     let mut draft = config.clone();
     match field {
+        Field::HuggingFaceToken | Field::ProviderToken(_) => {
+            return Err(invalid("Use the private credential editor"))
+        }
         Field::Theme => draft.theme = value.into(),
         Field::Icons => draft.icon_mode = value.parse()?,
         Field::Agent => {

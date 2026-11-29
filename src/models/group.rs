@@ -36,6 +36,72 @@ impl Group {
             .fold(0u64, |sum, f| sum.saturating_add(f.metadata.elements))
     }
 }
+/// Logical bytes of indexed GGUF files, not allocated disk blocks or reclaimable space.
+/// Duplicate indexed paths count once. Conflicting metadata is explicitly counted
+/// as unclassified rather than attributed to multiple categories.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct IndexedStorage {
+    pub files: usize,
+    pub runnable_bytes: u64,
+    pub auxiliary_bytes: u64,
+    pub incomplete_bytes: u64,
+    pub unclassified_bytes: u64,
+}
+
+impl IndexedStorage {
+    pub fn total(&self) -> u64 {
+        self.runnable_bytes
+            .saturating_add(self.auxiliary_bytes)
+            .saturating_add(self.incomplete_bytes)
+            .saturating_add(self.unclassified_bytes)
+    }
+}
+
+pub fn indexed_storage(groups: &[Group]) -> IndexedStorage {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Class {
+        Runnable,
+        Auxiliary,
+        Incomplete,
+        Conflicting,
+    }
+    let mut files = BTreeMap::<&Path, (u64, Class)>::new();
+    for group in groups {
+        let class = if !group.complete {
+            Class::Incomplete
+        } else if group.projector || group.draft() {
+            Class::Auxiliary
+        } else {
+            Class::Runnable
+        };
+        for file in &group.files {
+            files
+                .entry(file.path.as_path())
+                .and_modify(|(bytes, previous)| {
+                    if *bytes != file.bytes || *previous != class {
+                        *previous = Class::Conflicting;
+                    }
+                    *bytes = (*bytes).max(file.bytes);
+                })
+                .or_insert((file.bytes, class));
+        }
+    }
+    let mut result = IndexedStorage {
+        files: files.len(),
+        ..Default::default()
+    };
+    for (bytes, class) in files.into_values() {
+        let total = match class {
+            Class::Runnable => &mut result.runnable_bytes,
+            Class::Auxiliary => &mut result.auxiliary_bytes,
+            Class::Incomplete => &mut result.incomplete_bytes,
+            Class::Conflicting => &mut result.unclassified_bytes,
+        };
+        *total = total.saturating_add(bytes);
+    }
+    result
+}
+
 /// Return same-directory complete projector candidates, never auto-attach a guess.
 pub fn projector_candidates<'a>(model: &Group, groups: &'a [Group]) -> Vec<&'a Group> {
     let parent = model.files.first().and_then(|f| f.path.parent());
@@ -163,6 +229,32 @@ mod tests {
             Path::new("/models/projector.gguf")
         );
     }
+    #[test]
+    fn indexed_storage_counts_unique_paths_and_conflicts_once() {
+        let complete = group(vec![f(1), f(2)]).remove(0);
+        let duplicate = complete.clone();
+        let incomplete = group(vec![f(1)]).remove(0);
+        let aux = group(vec![Candidate {
+            path: "/models/mmproj.gguf".into(),
+            bytes: 50,
+            version: 3,
+            metadata: Default::default(),
+        }])
+        .remove(0);
+        let summary = indexed_storage(&[complete.clone(), duplicate, aux.clone()]);
+        assert_eq!(summary.files, 3);
+        assert_eq!(summary.runnable_bytes, 200);
+        assert_eq!(summary.auxiliary_bytes, 50);
+        assert_eq!(summary.total(), 250);
+        let conflict = indexed_storage(&[complete, incomplete.clone(), aux]);
+        assert_eq!(conflict.files, 3);
+        assert_eq!(conflict.unclassified_bytes, 100);
+        assert_eq!(conflict.runnable_bytes, 100);
+        assert_eq!(conflict.total(), 250);
+        assert_eq!(indexed_storage(&[incomplete]).incomplete_bytes, 100);
+        assert_eq!(indexed_storage(&[]).total(), 0);
+    }
+
     #[test]
     fn complete_and_missing() {
         let all = group(vec![f(2), f(1)]);

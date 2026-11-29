@@ -49,6 +49,9 @@ impl Controller {
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
+    pub fn owned_pid(&self) -> Option<u32> {
+        self.owned.as_ref().map(Owned::pid)
+    }
     pub fn owns_server(&self) -> bool {
         self.owned.is_some()
     }

@@ -4,6 +4,26 @@ use ratatui::layout::Rect;
 pub fn content(app: &App, body: Rect) -> (&'static str, String) {
     if let Some(warning) = &app.probe_warning {
         ("Tool compatibility warning",format!("{}\n\nSynthetic tool-call test only; a pass does not guarantee future tool reliability.\nNo tools were executed.\n\nEnter: continue anyway   Esc: cancel agent",super::safe(warning)))
+    } else if let Some(progress) = &app.launch_progress {
+        let width = usize::from(body.width.saturating_sub(8)).clamp(1, 40);
+        let elapsed = progress.started.elapsed().as_secs();
+        let content = format!(
+            "{}\nBackend: {}\nAgent: {}\n\n{}\n{}  {:02}:{:02}\n\n{}\n\n{}",
+            super::safe(&progress.model),
+            super::safe(&progress.backend),
+            super::safe(&progress.agent),
+            progress.stage.label(),
+            progress.stage.pulse(app.activity_frame, width),
+            elapsed / 60,
+            elapsed % 60,
+            super::safe(&app.server.status),
+            if progress.stage == crate::app::LaunchStage::OpeningWindow {
+                "Model ready. Requesting a separate agent window."
+            } else {
+                "Esc: cancel automatic agent launch (inference remains available)."
+            },
+        );
+        ("Summoning your model", content)
     } else if let Some(g) = &app.launch_menu {
         let mut lines = vec![
             format!(
@@ -192,20 +212,37 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
         ("Download destination", lines.join("\n"))
     } else if let Some(projects) = &app.projects {
         let (offset, capacity) = super::viewport(app.project_cursor, body.height, 4);
-        let mut lines = vec!["Select a folder or open it in your file manager.".into()];
+        let mut lines =
+            vec!["Select a folder · r recall saved model · F forget saved record".into()];
         if projects.is_empty() {
             lines.push("No visible project folders found.".into());
         }
         for (i, p) in projects.iter().enumerate().skip(offset).take(capacity) {
             lines.push(format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 if i == app.project_cursor { ">" } else { " " },
                 super::safe(&p.file_name().unwrap_or_default().to_string_lossy()),
                 if Some(p) == app.config.project_dir.as_ref() {
                     " [active]"
                 } else {
                     ""
-                }
+                },
+                app.config
+                    .project_preferences
+                    .get(p)
+                    .map(|preference| {
+                        format!(
+                            " · Last ready: {}",
+                            super::safe(
+                                &preference
+                                    .model
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                            )
+                        )
+                    })
+                    .unwrap_or_default()
             ));
         }
         ("Project workspace", lines.join("\n"))
@@ -254,11 +291,15 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
             app.backend_version + 1,
             backends::RELEASES.len()
         ));
+        if app.config.previous_backend.is_some() {
+            lines.push("Z: rollback to previous verified backend (probe first)".into());
+        }
         lines.push(String::new());
         if let Some(action) = app.backend_confirmation {
             let label = match action {
                 'i' => "Download and install checksum-pinned archive",
                 'd' => "Delete selected managed backend (stop all inference first)",
+                'Z' => "Probe and restore previous verified backend (stop inference first)",
                 _ => "Benchmark selected Library model (max 512 MiB)",
             };
             lines.push(format!("{label}? y confirm / n cancel"));
@@ -275,11 +316,34 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
         lines.extend(app.backend_status.lines().map(super::safe));
         ("Backend Manager", lines.join("\n"))
     } else if let Some(restore) = app.quarantine_confirmation {
-        let mut lines=vec![if restore{"Restore all selected managed shards?"}else{"Quarantine all selected managed shards?"}.into(),"Stop all external inference first. Files are renamed, never deleted; disk space is retained.".into(),"y confirm | n/Esc cancel".into()];
+        let mut lines = vec![
+            if restore {
+                "Restore all selected managed shards?"
+            } else {
+                "Remove model from Library by moving it into quarantine?"
+            }
+            .into(),
+            "Stop external inference first. Reversible rename only; no disk space freed.".into(),
+            "y confirm | n/Esc cancel".into(),
+        ];
         if let Some(d) = &app.downloads {
             if let Ok(indices) = d.quarantine_targets() {
+                let bytes = indices.iter().fold(0u64, |sum, &index| {
+                    sum.saturating_add(d.queue.items[index].file.size)
+                });
+                lines.push(format!(
+                    "{} shards · {:.2} GiB retained",
+                    indices.len(),
+                    bytes as f64 / 1073741824.0
+                ));
                 for index in indices {
-                    lines.push(super::safe(&d.queue.items[index].file.name));
+                    let item = &d.queue.items[index];
+                    let path = item
+                        .root
+                        .join(&item.file.repo)
+                        .join(&item.file.revision)
+                        .join(&item.file.name);
+                    lines.push(super::safe(&path.to_string_lossy()));
                 }
             }
         }
@@ -337,7 +401,15 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
             format!(
                 "{}\n\n{}▏\n\n{}\n\nEnter: save   Esc: cancel",
                 field.label(),
-                draft,
+                if field.secret() {
+                    if draft == "none" {
+                        "Remove saved Llamancer token".into()
+                    } else {
+                        "•".repeat(draft.chars().count().min(48))
+                    }
+                } else {
+                    super::safe(draft)
+                },
                 if *field == crate::settings::Field::AddRoot {
                     format!(
                         "{} Suggested: {}",
@@ -352,7 +424,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
             ),
         )
     } else if app.help {
-        ("Help", "Tab / arrows / 1–5: navigate; click tab or row, scroll to select\nLibrary: r scan, x cancel, Up/Down select, Enter launch menu, j details (PgUp/PgDn scroll)\n/: search, s: sort, f: favorite, v: favorites only, p: inference profile, m: memory advisory, V: verify managed model, l: start single model, i: invalid files, h: hide model, t: quarantine\nDiscover: / search, Enter open, d queue, n next page\nDownloads: r resume, V audit SHA-256, F retry fresh (keeps partial), R run queue, x pause, t quarantine, T restore, z remove entry\nServer: r refresh, D detach, s router  R restart, i probe, x stop, l/u load/unload, a agent, A current terminal, g logs\nG guided setup (any view). Settings: Up/Down select, Enter edit; T next theme; I icon mode; B backend manager, P project picker (also Server)\n?: toggle help\nEsc: close help or quit\nq / Ctrl+C: quit".into())
+        ("Help", "Tab / arrows / 1–5: navigate; click tab or row, scroll to select\nCtrl+K: searchable command palette\nLibrary: r scan, x cancel, Up/Down select, Enter launch menu, j details (PgUp/PgDn scroll)\n/: search, s: sort, f: favorite, v: favorites only, p: inference profile, m: memory advisory, V: verify managed model, l: start single model, i: invalid files, h: hide model, t: quarantine\nDiscover: / search, Enter open, d queue, n next page\nDownloads: r resume, V audit SHA-256, F retry fresh (keeps partial), R run queue, x pause, t quarantine, T restore, z remove entry\nServer: r refresh, D detach, s router  R restart, i probe, x stop, l/u load/unload, a agent, A current terminal, g logs\nG guided setup (any view). Settings: Up/Down select, Enter edit; T next theme; I icon mode; B backend manager, P project picker (also Server)\n?: toggle help\nEsc: close help or quit\nq / Ctrl+C: quit".into())
     } else {
         (
             TABS[app.tab],
@@ -569,12 +641,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                         lines
                             .push("For multiple models: B choose backend → s Start router.".into());
                     }
-                    if let Some(n) = crate::models::fit::available_ram() {
-                        lines.push(format!(
-                            "System RAM: {:.1} GiB available",
-                            n as f64 / 1073741824.0
-                        ));
-                    }
+                    lines.extend(super::resource_lines(app));
                     if let Some(n) = server.selected().and_then(|m| m.context_limit()) {
                         lines.push(format!("Reported context: {n}"));
                     } else if let Some(n) = server.active_context {
@@ -610,7 +677,26 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                             field.category(),
                             field.label(),
                             {
-                                let v = field.initial(&app.config);
+                                let v = if field == crate::settings::Field::HuggingFaceToken {
+                                    if app.hub_connection_busy {
+                                        "Testing connection…".into()
+                                    } else if let Some(status) = app.hub_connection_status {
+                                        status.label().into()
+                                    } else {
+                                        crate::huggingface::token_status().into()
+                                    }
+                                } else if let crate::settings::Field::ProviderToken(provider) =
+                                    field
+                                {
+                                    crate::config::config_dir()
+                                        .ok()
+                                        .map_or("Configuration unavailable", |root| {
+                                            crate::agents::credentials::status(&root, provider)
+                                        })
+                                        .into()
+                                } else {
+                                    field.initial(&app.config)
+                                };
                                 if v.is_empty() {
                                     "—".into()
                                 } else {
@@ -626,6 +712,11 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                     lines.push(String::new());
                     match crate::settings::Field::ALL[app.setting].category(){
                         "Storage"=>{
+                            let usage = crate::models::group::indexed_storage(&app.candidates);
+                            let gib = |bytes: u64| bytes as f64 / 1073741824.0;
+                            lines.push(format!("Indexed GGUF: {:.2} GiB · {} files (logical size)", gib(usage.total()), usage.files));
+                            lines.push(format!("Runnable {:.2} · Auxiliary {:.2} · Incomplete {:.2} · Other {:.2} GiB", gib(usage.runnable_bytes), gib(usage.auxiliary_bytes), gib(usage.incomplete_bytes), gib(usage.unclassified_bytes)));
+                            lines.push("Indexed visible files only; not free/reclaimable disk space.".into());
                             lines.push("Model folders".into());
                             if app.config.model_roots.is_empty(){lines.push("  None configured".into());}
                             for p in &app.config.model_roots{lines.push(format!("  {}",super::safe(&p.to_string_lossy())));}
@@ -634,6 +725,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                         "Workspace"=>lines.push("Workspace = parent directory. Active project = exact agent working directory.".into()),
                         "Inference"=>lines.push("Use Backend Manager to install or select llama.cpp. Managed inference binds only to loopback.".into()),
                         "Agent"=>lines.push("New-window opens an independent Kitty window. Close it to release agent-owned inference.".into()),
+                        "Providers"=>lines.push("Keys are private; cloud execution remains disabled until explicitly configured and supported.".into()),
                         _=>lines.push("Select Theme or Icons to preview available values.".into()),
                     }
                     lines.push("Enter or double-click a field to edit. Changes are saved after validation.".into());

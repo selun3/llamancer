@@ -71,7 +71,18 @@ def run(binary, real=False):
                 send(b"2");assert "Folder selection" in "\n".join("".join(r) for r in screen.rows)
                 send(b"\x1b");wait("Folder selection cancelled")
                 assert tomllib.loads((cfg/"config.toml").read_text())==conf
-                print("Mouse folder selection, saved workspace/project, modal isolation and unchanged settings on cancellation passed")
+                click("+ New project");wait("Folder name");send(b"created-project");click("Create")
+                wait("New project created and selected")
+                conf=tomllib.loads((cfg/"config.toml").read_text())
+                assert conf["project_dir"]==str(project/"created-project")
+                assert (project/"created-project").is_dir()
+                send(b"\x0e");wait("Folder name");send(b"created-project");send(b"\r");wait("File exists")
+                send(b"\x1b");assert tomllib.loads((cfg/"config.toml").read_text())==conf
+                click("+ New project");wait("Folder name");send(b"../escape");send(b"\r")
+                wait("Use one visible folder name")
+                click("Cancel");assert not (root/"escape").exists()
+                assert tomllib.loads((cfg/"config.toml").read_text())==conf
+                print("Mouse folder selection, new project dialog, persistence, collision/traversal rejection and cancellation passed")
             os.write(master,b"q");read_until(master,proc,b"\x1b[?1049l");assert proc.wait(timeout=10)==0
             assert termios.tcgetattr(slave)==original
         finally:

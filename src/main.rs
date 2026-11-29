@@ -1,7 +1,7 @@
 use crossterm::{
     event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton,
-        MouseEventKind,
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyEventKind, MouseButton, MouseEventKind,
     },
     execute,
     terminal::{self, EnterAlternateScreen},
@@ -63,6 +63,11 @@ fn apply_effect(
         Ok(Effect::None) => {}
         Ok(Effect::Launch(plan, mode)) if mode == llamancer::agents::TerminalMode::NewWindow => {
             let scope = runtime.agent_scope();
+            if runtime.app.launch_progress.is_some() {
+                let _ = terminal.draw(|frame| {
+                    ui::draw_themed(frame, &runtime.app, &runtime.theme);
+                });
+            }
             runtime.app.notice = match plan.terminal_command(mode).and_then(|mut command| {
                 command
                     .stdin(Stdio::null())
@@ -72,7 +77,7 @@ fn apply_effect(
             }) {
                 Ok(child) => {
                     agent_windows.push((child, scope));
-                    "Starting agent in a separate window; Llamancer stays open".into()
+                    "Agent window process started; agent readiness not yet verified".into()
                 }
                 Err(e) => {
                     if !agent_windows.iter().any(|(_, s)| *s == scope) {
@@ -81,6 +86,7 @@ fn apply_effect(
                     format!("Agent window failed: {e}")
                 }
             };
+            runtime.app.launch_progress = None;
         }
         Ok(Effect::Launch(plan, mode)) => {
             runtime.app.notice = match plan
@@ -408,6 +414,7 @@ fn main() -> io::Result<()> {
         let mut agent_windows: Vec<(std::process::Child, Option<llamancer::runtime::AgentScope>)> =
             Vec::new();
         let mut last_click: Option<(usize, usize, u16, u16, Instant)> = None;
+        let mut credential_paste = false;
         while !runtime.app.quit && !stop.load(Ordering::Acquire) {
             runtime.tick();
             let mut closed = Vec::new();
@@ -448,6 +455,19 @@ fn main() -> io::Result<()> {
                     &runtime.theme,
                 );
             }
+            let wants_paste = runtime
+                .app
+                .edit
+                .as_ref()
+                .is_some_and(|(field, _)| field.secret());
+            if wants_paste != credential_paste {
+                if wants_paste {
+                    execute!(io::stdout(), EnableBracketedPaste)?;
+                } else {
+                    execute!(io::stdout(), DisableBracketedPaste)?;
+                }
+                credential_paste = wants_paste;
+            }
             terminal.draw(|frame| ui::draw_themed(frame, &runtime.app, &runtime.theme))?;
             // When idle, wait in bounded polls without repainting repeatedly.
             // SIGTERM can now wake an otherwise idle TUI.
@@ -469,6 +489,21 @@ fn main() -> io::Result<()> {
                 continue;
             }
             match event::read()? {
+                Event::Paste(value) if credential_paste => {
+                    if let Some((_, draft)) = runtime.app.edit.as_mut() {
+                        let value = value.trim();
+                        if !value.is_empty()
+                            && value.len() <= 4096
+                            && value.bytes().all(|b| b.is_ascii_graphic())
+                            && value != "none"
+                        {
+                            *draft = value.to_owned();
+                        } else {
+                            runtime.app.notice =
+                                "Paste one valid token; existing draft retained".into();
+                        }
+                    }
+                }
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     last_click = None;
                     let effect = runtime.handle_key(key);
@@ -486,6 +521,8 @@ fn main() -> io::Result<()> {
                             || runtime.app.backend_open
                             || runtime.app.show_invalid
                             || runtime.app.projects.is_some()
+                            || runtime.app.new_project.is_some()
+                            || runtime.app.quarantine_confirmation.is_some()
                             || runtime.app.download_destination.is_some()
                             || runtime.app.setup_open
                             || runtime.app.launch_menu.is_some()
@@ -495,7 +532,53 @@ fn main() -> io::Result<()> {
                     let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
                     match mouse.kind {
                         MouseEventKind::Down(MouseButton::Left) => {
-                            if runtime.app.picker.is_some() {
+                            if runtime.app.quarantine_confirmation.is_some() {
+                                if let Some(ui::controls::Command::Key(key)) =
+                                    ui::controls::hit(area, &runtime.app, mouse.column, mouse.row)
+                                {
+                                    let effect = runtime.handle_key(event::KeyEvent::new(
+                                        key,
+                                        event::KeyModifiers::NONE,
+                                    ));
+                                    apply_effect(
+                                        &mut runtime,
+                                        &mut terminal,
+                                        &stop,
+                                        effect,
+                                        &mut agent_windows,
+                                    );
+                                }
+                                last_click = None;
+                            } else if runtime.app.new_project.is_some() {
+                                if let Some(key) =
+                                    ui::new_project_dialog_hit(area, mouse.column, mouse.row)
+                                {
+                                    let effect = runtime.handle_key(event::KeyEvent::new(
+                                        key,
+                                        event::KeyModifiers::NONE,
+                                    ));
+                                    apply_effect(
+                                        &mut runtime,
+                                        &mut terminal,
+                                        &stop,
+                                        effect,
+                                        &mut agent_windows,
+                                    );
+                                }
+                                last_click = None;
+                            } else if !runtime.modal()
+                                && ui::new_project_header_hit(area, mouse.column, mouse.row)
+                            {
+                                let effect = runtime.open_new_project().map(|_| Effect::None);
+                                apply_effect(
+                                    &mut runtime,
+                                    &mut terminal,
+                                    &stop,
+                                    effect,
+                                    &mut agent_windows,
+                                );
+                                last_click = None;
+                            } else if runtime.app.picker.is_some() {
                                 if let Some(index) =
                                     ui::choices::hit(area, &runtime.app, mouse.column, mouse.row)
                                 {
@@ -644,7 +727,7 @@ fn main() -> io::Result<()> {
     // Stop owned inference before attempting terminal restoration; never
     // invoke restore(), which logs errors to the possibly disconnected tty.
     let shutdown = runtime.shutdown();
-    let mouse_result = execute!(io::stdout(), DisableMouseCapture);
+    let mouse_result = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     let restored = ratatui::try_restore();
     result.and(shutdown).and(mouse_result).and(restored)
 }

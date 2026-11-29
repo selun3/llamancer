@@ -24,6 +24,7 @@ fn visible(app: &App) -> bool {
         && !app.setup_open
         && !app.benchmark_open
         && app.projects.is_none()
+        && app.new_project.is_none()
         && app.download_destination.is_none()
         && app.fit_report.is_none()
         && app.edit.is_none()
@@ -37,6 +38,10 @@ fn visible(app: &App) -> bool {
 fn buttons(area: Rect, app: &App) -> Vec<Button> {
     use Command::{Key, Pick, SubmitSearch};
     use KeyCode::{Backspace, Char, Enter};
+    if app.quarantine_confirmation.is_some() {
+        let (body, _) = content_regions(regions(area)[2], app);
+        return movement_buttons(body, app.quarantine_confirmation == Some(true));
+    }
     if app.folder_browsing || (!visible(app) && !(app.projects.is_some() && app.picker.is_none())) {
         return vec![];
     }
@@ -80,6 +85,7 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                         },
                     ),
                 ),
+                ("Remove model".into(), Key(Char('t'))),
                 ("Inspect".into(), Key(Char('j'))),
                 ("Profile".into(), Key(Char('p'))),
                 ("Refresh".into(), Key(Char('r'))),
@@ -93,6 +99,7 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                     Key(Char('v')),
                 ),
                 ("Star model".into(), Key(Char('f'))),
+                ("Hide model".into(), Key(Char('h'))),
             ],
         ),
         0 => (
@@ -153,6 +160,22 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                 actions.push(("Open Library".into(), Key(Char('1'))));
             } else if selected.is_some_and(|g| g.state == "Quarantined") {
                 actions.push(("Restore model".into(), Key(Char('T'))));
+            }
+            if !d.busy() {
+                actions.insert(0, ("Clear history".into(), Key(Char('c'))));
+                if d.show_history || d.history_count() > 0 {
+                    actions.insert(
+                        1,
+                        (
+                            if d.show_history {
+                                "Hide history".into()
+                            } else {
+                                "Show history".into()
+                            },
+                            Key(Char('H')),
+                        ),
+                    );
+                }
             }
             actions.push(("Discover".into(), Key(Char('2'))));
             if !d.busy()
@@ -235,20 +258,45 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
         ),
         4 => (
             1,
-            ["Storage", "Inference", "Agent", "Workspace", "Appearance"]
-                .iter()
-                .map(|category| {
-                    let i = crate::settings::Field::ALL
-                        .iter()
-                        .position(|f| f.category() == *category)
-                        .unwrap_or(0);
-                    ((*category).to_string(), Command::SelectSetting(i))
-                })
-                .collect(),
+            [
+                "Storage",
+                "Inference",
+                "Agent",
+                "Providers",
+                "Workspace",
+                "Appearance",
+            ]
+            .iter()
+            .map(|category| {
+                let i = crate::settings::Field::ALL
+                    .iter()
+                    .position(|f| f.category() == *category)
+                    .unwrap_or(0);
+                ((*category).to_string(), Command::SelectSetting(i))
+            })
+            .collect(),
         ),
         _ => return vec![],
     };
     let mut items = items;
+    if app
+        .projects
+        .as_ref()
+        .and_then(|p| p.get(app.project_cursor))
+        .is_some_and(|p| app.config.saved_project(p).is_some())
+    {
+        items.insert(1, ("Recall model".into(), Key(Char('r'))));
+    }
+    if app.tab == 4
+        && app.projects.is_none()
+        && crate::settings::Field::ALL[app.setting] == crate::settings::Field::HuggingFaceToken
+    {
+        items = vec![("Edit token".into(), Key(Enter))];
+        if !app.hub_connection_busy {
+            items.push(("Test connection".into(), Key(Char('t'))));
+        }
+        items.push(("Category".into(), Pick(super::choices::Kind::Category)));
+    }
     if app.tab == 0
         && app.projects.is_none()
         && app.selected().is_some_and(|g| {
@@ -296,6 +344,7 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                 "Unload model" => "Unload".into(),
                 "Load model" => "Load".into(),
                 "Back to models" => "Back".into(),
+                "Remove model" => "Remove".into(),
                 "Next page" => "Next".into(),
                 "Verify SHA-256" => "Verify".into(),
                 "Browse folder" => "Browse".into(),
@@ -328,6 +377,28 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
     }
     out
 }
+fn movement_buttons(body: Rect, restore: bool) -> Vec<Button> {
+    if body.width < 32 || body.height < 8 {
+        return Vec::new();
+    }
+    let y = body.bottom().saturating_sub(2);
+    let x = body.x.saturating_add(1);
+    vec![
+        Button {
+            rect: Rect::new(x, y, 12, 1),
+            label: "Cancel".into(),
+            command: Command::Key(KeyCode::Char('n')),
+            primary: true,
+        },
+        Button {
+            rect: Rect::new(x + 13, y, 17, 1),
+            label: if restore { "Restore" } else { "Quarantine" }.into(),
+            command: Command::Key(KeyCode::Char('y')),
+            primary: false,
+        },
+    ]
+}
+
 pub fn hit(area: Rect, app: &App, x: u16, y: u16) -> Option<Command> {
     buttons(area, app)
         .iter()
@@ -355,5 +426,28 @@ pub(super) fn draw(f: &mut Frame, app: &App, p: &Palette) {
             Paragraph::new(format!("  {}  ", b.label)).style(style),
             b.rect,
         );
+    }
+}
+
+#[cfg(test)]
+mod movement_tests {
+    use super::*;
+
+    #[test]
+    fn movement_buttons_are_explicit_and_cancel_is_primary() {
+        let rect = Rect::new(0, 0, 80, 20);
+        for restore in [false, true] {
+            let buttons = movement_buttons(rect, restore);
+            assert_eq!(buttons.len(), 2);
+            assert!(buttons[0].primary);
+            assert_eq!(buttons[0].command, Command::Key(KeyCode::Char('n')));
+            assert_eq!(buttons[1].command, Command::Key(KeyCode::Char('y')));
+            assert_eq!(
+                buttons[1].label,
+                if restore { "Restore" } else { "Quarantine" }
+            );
+            assert!(buttons[0].rect.right() < buttons[1].rect.x);
+        }
+        assert!(movement_buttons(Rect::new(0, 0, 20, 6), false).is_empty());
     }
 }

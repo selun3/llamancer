@@ -114,6 +114,10 @@ pub struct Item {
     pub receipt: Option<Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity_error: Option<String>,
+    #[serde(default)]
+    pub history_hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<u64>,
 }
 // Directory identity, not mtime: adding files must not invalidate a queued root.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -766,7 +770,9 @@ fn hub_stage(item: &Item, cancel: &AtomicBool, progress: &AtomicU64) -> io::Resu
     // An explicit pinned repo/file, not arbitrary command text. Do not pass
     // tokens on the command line or retain output that could contain them.
     if !snapshot.is_file() {
-        let mut child = Command::new("hf")
+        let mut command = Command::new("hf");
+        crate::huggingface::configure_cli_auth(&mut command);
+        let mut child = command
             .args(["download", "--revision", &item.file.revision, "--cache-dir"])
             .arg(&cache)
             .arg("--quiet")
@@ -1175,6 +1181,21 @@ impl Rate {
         self.sample = Some((now, bytes));
     }
 }
+/// Recorded transfer origin, not a claim that files still pass a fresh checksum audit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubOrigin {
+    pub repo: String,
+    pub revision: String,
+    pub completed_at: Option<u64>,
+}
+
+fn completion_time() -> Option<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs())
+}
+
 /// A view of existing persistent file records, not a second queue.
 pub struct BundleView {
     pub name: String,
@@ -1224,6 +1245,7 @@ pub struct Controller {
     audit_progress: Arc<std::sync::Mutex<AuditProgress>>,
     pub last_audit: Option<AuditSummary>,
     pub transport: Transport,
+    pub show_history: bool,
     active_transport: Transport,
     run_queue: bool,
     resume_parts: std::collections::VecDeque<(usize, bool)>,
@@ -1242,6 +1264,7 @@ impl Controller {
             audit_progress: Default::default(),
             last_audit: None,
             transport: Transport::default(),
+            show_history: false,
             active_transport: Transport::default(),
             run_queue: false,
             resume_parts: Default::default(),
@@ -1249,6 +1272,13 @@ impl Controller {
         })
     }
     pub fn bundles(&self) -> Vec<BundleView> {
+        let mut groups = self.all_bundles();
+        if !self.show_history {
+            groups.retain(|g| !self.hidden(g));
+        }
+        groups
+    }
+    fn all_bundles(&self) -> Vec<BundleView> {
         use std::collections::BTreeMap;
         let mut by_key = BTreeMap::new();
         let mut groups: Vec<BundleView> = Vec::new();
@@ -1339,6 +1369,73 @@ impl Controller {
             };
         }
         groups
+    }
+    fn terminal_history(&self, g: &BundleView) -> bool {
+        matches!(g.state, "Complete" | "Failed")
+            && g.active.is_none()
+            && g.indices.iter().all(|&i| {
+                let item = &self.queue.items[i];
+                item.integrity_error.is_none()
+                    && matches!(item.state, State::Complete | State::Failed)
+            })
+    }
+    fn hidden(&self, g: &BundleView) -> bool {
+        self.terminal_history(g)
+            && g.indices
+                .iter()
+                .all(|&i| self.queue.items[i].history_hidden)
+    }
+    pub fn history_count(&self) -> usize {
+        self.all_bundles().iter().filter(|g| self.hidden(g)).count()
+    }
+    pub fn toggle_history(&mut self) {
+        self.show_history = !self.show_history;
+        self.reset_visible_cursor();
+    }
+    fn reset_visible_cursor(&mut self) {
+        let groups = self.bundles();
+        if !groups.iter().any(|g| g.indices.contains(&self.cursor)) {
+            self.cursor = groups.first().map_or(0, |g| g.indices[0]);
+        }
+    }
+    /// Hide history only. Persistent transfer records, ownership and all files
+    /// (including failed partials) remain available for recovery and audits.
+    pub fn clear_history(&mut self, state: Option<State>) -> io::Result<()> {
+        if self.busy() {
+            return Err(io::Error::other("Wait for active download or audit"));
+        }
+        let groups = self.bundles();
+        let selected = self.bundle_cursor(&groups);
+        let indices: Vec<_> = groups
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| {
+                self.terminal_history(g)
+                    && !self.hidden(g)
+                    && match state {
+                        Some(State::Complete) => g.state == "Complete",
+                        Some(State::Failed) => g.state == "Failed",
+                        None => *i == selected,
+                        _ => false,
+                    }
+            })
+            .flat_map(|(_, g)| g.indices.iter().copied())
+            .collect();
+        if indices.is_empty() {
+            return Err(io::Error::other("No eligible terminal history to clear"));
+        }
+        let old = self.queue.items.clone();
+        for i in indices {
+            self.queue.items[i].history_hidden = true;
+        }
+        if let Err(e) = self.queue.save(&self.path) {
+            self.queue.items = old;
+            return Err(e);
+        }
+        self.show_history = false;
+        self.reset_visible_cursor();
+        self.status = "History cleared; files and ownership records retained".into();
+        Ok(())
     }
     pub fn bundle_cursor(&self, groups: &[BundleView]) -> usize {
         groups
@@ -1454,6 +1551,48 @@ impl Controller {
     pub fn mutating(&self) -> bool {
         self.mutation.is_some() || self.audit.is_some()
     }
+    /// Match every indexed shard to an exact complete queue path and size.
+    /// No filesystem I/O, no fuzzy filenames, and archived records still count.
+    pub fn hub_origin(&self, group: &crate::models::group::Group) -> Option<HubOrigin> {
+        if !group.complete || group.files.is_empty() {
+            return None;
+        }
+        let mut origin: Option<HubOrigin> = None;
+        for file in &group.files {
+            let mut matches = self.queue.items.iter().filter(|item| {
+                item.state == State::Complete
+                    && item.integrity_error.is_none()
+                    && item.file.size == file.bytes
+                    && quarantine::expected(item).ok().as_ref() == Some(&file.path)
+            });
+            let item = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            match &mut origin {
+                Some(previous) => {
+                    if previous.repo != item.file.repo || previous.revision != item.file.revision {
+                        return None;
+                    }
+                    // Unknown historical completion on any shard makes the
+                    // completion time of the entire variant unknown.
+                    previous.completed_at = previous
+                        .completed_at
+                        .zip(item.completed_at)
+                        .map(|(a, b)| a.max(b));
+                }
+                None => {
+                    origin = Some(HubOrigin {
+                        repo: item.file.repo.clone(),
+                        revision: item.file.revision.clone(),
+                        completed_at: item.completed_at,
+                    });
+                }
+            }
+        }
+        origin
+    }
+
     pub fn integrity_problem(&self, group: &crate::models::group::Group) -> bool {
         self.queue.items.iter().any(|item| {
             item.integrity_error.is_some()
@@ -1911,14 +2050,16 @@ impl Controller {
             huggingface::validate(file)?;
         }
         let root_identity = RootIdentity::from_metadata(&open_root(&root, None)?.metadata()?);
-        let old = self.queue.items.len();
+        let old = self.queue.items.clone();
         for file in files {
-            if !self
+            if let Some(item) = self
                 .queue
                 .items
-                .iter()
-                .any(|i| i.file == file && i.root == root)
+                .iter_mut()
+                .find(|i| i.file == file && i.root == root)
             {
+                item.history_hidden = false;
+            } else {
                 self.queue.items.push(Item {
                     file,
                     root: root.clone(),
@@ -1928,11 +2069,13 @@ impl Controller {
                     last_bytes: None,
                     receipt: None,
                     integrity_error: None,
+                    history_hidden: false,
+                    completed_at: None,
                 });
             }
         }
         if let Err(e) = self.queue.save(&self.path) {
-            self.queue.items.truncate(old);
+            self.queue.items = old;
             return Err(e);
         }
         Ok(())
@@ -2025,6 +2168,7 @@ impl Controller {
             transfer_with_retry(&item, &cancel, &p)
         })?;
         self.queue.items[index].error = None;
+        self.queue.items[index].history_hidden = false;
         self.rate = Rate::default();
         self.active_transport = transport;
         self.active = Some((index, job, progress));
@@ -2221,6 +2365,7 @@ impl Controller {
             self.queue.items[index].state = match job.finish_result() {
                 Ok(receipt) => {
                     self.queue.items[index].receipt = receipt;
+                    self.queue.items[index].completed_at = completion_time();
                     State::Complete
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => State::Paused,
@@ -2281,6 +2426,7 @@ impl Controller {
                 let (state, status) = match result {
                     Ok(receipt) => {
                         self.queue.items[index].receipt = receipt;
+                        self.queue.items[index].completed_at = completion_time();
                         (State::Complete, "Download complete; rescan Library".into())
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {
@@ -2333,8 +2479,97 @@ mod tests {
             last_bytes: None,
             receipt: None,
             integrity_error: None,
+            history_hidden: false,
+            completed_at: None,
         }
     }
+    #[test]
+    fn exact_hub_origin_survives_archiving_and_rejects_ambiguous_or_bad_records() {
+        use crate::models::{gguf::Metadata, group::Group, Candidate};
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = Controller::new(dir.path().join("queue.toml")).unwrap();
+        let mut item = fixture(dir.path());
+        item.state = State::Complete;
+        item.completed_at = Some(42);
+        let path = quarantine::expected(&item).unwrap();
+        let group = Group {
+            name: "model".into(),
+            files: vec![Candidate {
+                path,
+                bytes: item.file.size,
+                version: 3,
+                metadata: Metadata::default(),
+            }],
+            expected: 1,
+            complete: true,
+            projector: false,
+        };
+        d.queue.items.push(item);
+        let expected = HubOrigin {
+            repo: "owner/model".into(),
+            revision: "a".repeat(40),
+            completed_at: Some(42),
+        };
+        assert_eq!(d.hub_origin(&group), Some(expected.clone()));
+        d.clear_history(Some(State::Complete)).unwrap();
+        assert_eq!(d.hub_origin(&group), Some(expected));
+        d.queue.items[0].completed_at = None;
+        assert_eq!(d.hub_origin(&group).unwrap().completed_at, None);
+        d.queue.items.push(d.queue.items[0].clone());
+        assert!(d.hub_origin(&group).is_none());
+        d.queue.items.pop();
+        d.queue.items[0].integrity_error = Some("fixture".into());
+        assert!(d.hub_origin(&group).is_none());
+        d.queue.items[0].integrity_error = None;
+        let mut different = group;
+        different.files[0].path = dir.path().join("model.gguf");
+        assert!(d.hub_origin(&different).is_none());
+    }
+
+    #[test]
+    fn clearing_history_preserves_receipts_failed_partials_and_active_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.toml");
+        let mut d = Controller::new(path.clone()).unwrap();
+        let mut complete = fixture(dir.path());
+        complete.state = State::Complete;
+        let file = destination(&complete).unwrap();
+        fs::write(&file, b"abcdef").unwrap();
+        complete.receipt = Some(Receipt::from_metadata(&fs::metadata(&file).unwrap()));
+        let mut failed = fixture(dir.path());
+        failed.file.name = "failed.gguf".into();
+        failed.state = State::Failed;
+        let partial = destination(&failed)
+            .unwrap()
+            .with_file_name("failed.gguf.part");
+        fs::write(&partial, b"abc").unwrap();
+        let mut queued = fixture(dir.path());
+        queued.file.name = "queued.gguf".into();
+        let mut integrity = fixture(dir.path());
+        integrity.file.name = "integrity.gguf".into();
+        integrity.state = State::Complete;
+        integrity.integrity_error = Some("fixture".into());
+        d.queue.items = vec![complete, failed, queued, integrity];
+        d.clear_history(Some(State::Complete)).unwrap();
+        d.clear_history(Some(State::Failed)).unwrap();
+        assert_eq!(d.history_count(), 2);
+        assert_eq!(d.bundles().len(), 2);
+        assert!(d.queue.items[0].receipt.is_some());
+        assert!(d.queue.items[3].integrity_error.is_some());
+        assert_eq!(fs::read(file).unwrap(), b"abcdef");
+        assert_eq!(fs::read(partial).unwrap(), b"abc");
+        let mut d = Controller::new(path).unwrap();
+        assert_eq!(d.bundles().len(), 2);
+        d.toggle_history();
+        assert_eq!(d.bundles().len(), 4);
+        d.toggle_history();
+        let failed = d.queue.items[1].file.clone();
+        d.add(vec![failed], dir.path().canonicalize().unwrap())
+            .unwrap();
+        assert_eq!(d.bundles().len(), 3);
+        assert_eq!(d.history_count(), 1);
+    }
+
     #[test]
     fn audit_disagreement_and_cancel_are_fail_closed() {
         let bad = || Err(io::Error::other("Buffered mismatch"));
@@ -2992,6 +3227,8 @@ mod tests {
             last_bytes: None,
             receipt: None,
             integrity_error: None,
+            history_hidden: false,
+            completed_at: None,
         };
         let dest = destination(&item).unwrap();
         fs::write(&dest, b"bad").unwrap();

@@ -6,6 +6,32 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Last explicitly requested local model observed ready for a project.
+/// This records launch preferences, not an agent conversation or credentials.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectPreference {
+    pub model: PathBuf,
+    pub backend: String,
+    pub device: String,
+    pub harness: Option<String>,
+    pub profile: crate::models::profile::Profile,
+}
+
+impl ProjectPreference {
+    fn validate(&self) -> io::Result<()> {
+        if !self.model.is_absolute() || self.backend.is_empty() {
+            return Err(io::Error::other("Invalid project model or backend"));
+        }
+        self.profile.validate()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendSelection {
+    pub binary: String,
+    pub device: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -23,11 +49,14 @@ pub struct Config {
     pub api_key_file: Option<PathBuf>,
     pub server_binary: String,
     pub device: String,
+    pub previous_backend: Option<BackendSelection>,
     pub custom_agent: String,
     pub custom_agent_args: Vec<String>,
     pub project_dir: Option<PathBuf>,
     pub workspace_root: Option<PathBuf>,
+    pub project_preferences: BTreeMap<PathBuf, ProjectPreference>,
     pub favorites: BTreeSet<PathBuf>,
+    pub model_activity: BTreeMap<PathBuf, crate::models::library::Activity>,
     pub benchmarks: Vec<crate::benchmark::Record>,
     pub default_context: Option<u32>,
     pub profiles: BTreeMap<PathBuf, crate::models::profile::Profile>,
@@ -50,11 +79,14 @@ impl Default for Config {
             api_key_file: None,
             server_binary: "llama-server".into(),
             device: "auto".into(),
+            previous_backend: None,
             custom_agent: String::new(),
             custom_agent_args: Vec::new(),
             project_dir: None,
             workspace_root: None,
+            project_preferences: BTreeMap::new(),
             favorites: BTreeSet::new(),
+            model_activity: BTreeMap::new(),
             benchmarks: Vec::new(),
             default_context: None,
             profiles: BTreeMap::new(),
@@ -118,6 +150,23 @@ pub(crate) fn check_state_size(contents: &str) -> io::Result<()> {
 }
 
 impl Config {
+    /// Remember a previous receipt-backed backend only after explicit selection.
+    pub fn select_backend(&mut self, binary: String, device: String, previous_verified: bool) {
+        if self.server_binary != binary || self.device != device {
+            self.previous_backend = previous_verified.then(|| BackendSelection {
+                binary: self.server_binary.clone(),
+                device: self.device.clone(),
+            });
+            self.server_binary = binary;
+            self.device = device;
+        }
+    }
+
+    /// Look up only the exact project; never inherit another project's record.
+    pub fn saved_project(&self, project: &Path) -> Option<&ProjectPreference> {
+        self.project_preferences.get(project)
+    }
+
     pub fn effective_profile(
         &self,
         g: &crate::models::group::Group,
@@ -129,6 +178,15 @@ impl Config {
             .unwrap_or_default();
         p.engine.context_size = p.engine.context_size.or(self.default_context);
         p.with_model_defaults(g, self.default_agent == "omp")
+    }
+    fn validate_project_preferences(&self) -> io::Result<()> {
+        for (project, preference) in &self.project_preferences {
+            if !project.is_absolute() {
+                return Err(io::Error::other("Invalid project preference path"));
+            }
+            preference.validate()?;
+        }
+        Ok(())
     }
     fn validate_context(&self) -> io::Result<()> {
         if self
@@ -175,6 +233,7 @@ impl Config {
             ));
         }
         config.validate_context()?;
+        config.validate_project_preferences()?;
         crate::llama::client::endpoint(&config.endpoint)?;
         for profile in config.profiles.values() {
             profile.validate()?;
@@ -186,6 +245,7 @@ impl Config {
     pub fn save(&self, path: &Path) -> io::Result<()> {
         use std::io::Write;
         self.validate_context()?;
+        self.validate_project_preferences()?;
         crate::benchmark::validate(&self.benchmarks)?;
         for profile in self.profiles.values() {
             profile.validate()?;
@@ -241,13 +301,76 @@ mod tests {
         let mut c = Config::load(&path).unwrap();
         c.model_roots.push("/models".into());
         c.favorites.insert("/models/favorite.gguf".into());
+        c.model_activity.insert(
+            "/models/favorite.gguf".into(),
+            crate::models::library::Activity {
+                last_ready: Some(1234),
+                last_download: Some(1200),
+            },
+        );
         let mut profile = crate::models::profile::Profile::default();
         profile.engine.context_size = Some(32768);
         profile.generation.temperature = Some(0.2);
-        c.profiles.insert("/models/favorite.gguf".into(), profile);
+        c.profiles
+            .insert("/models/favorite.gguf".into(), profile.clone());
+        c.project_preferences.insert(
+            "/projects/demo".into(),
+            ProjectPreference {
+                model: "/models/favorite.gguf".into(),
+                backend: "llama-server".into(),
+                device: "auto".into(),
+                harness: Some("omp".into()),
+                profile,
+            },
+        );
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
     }
+    #[test]
+    fn backend_selection_preserves_only_verified_previous_and_swaps_on_rollback() {
+        let mut c = Config::default();
+        c.select_backend("/managed/one".into(), "GPU0".into(), false);
+        assert!(c.previous_backend.is_none());
+        c.select_backend("/managed/two".into(), "GPU1".into(), true);
+        assert_eq!(c.previous_backend.as_ref().unwrap().binary, "/managed/one");
+        c.select_backend("/managed/one".into(), "GPU0".into(), true);
+        assert_eq!(c.previous_backend.as_ref().unwrap().binary, "/managed/two");
+        let copy = c.clone();
+        c.select_backend("/managed/one".into(), "GPU0".into(), true);
+        assert_eq!(c, copy);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        c.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), c);
+    }
+
+    #[test]
+    fn project_records_are_exact_and_independent() {
+        let mut c = Config::default();
+        let first = PathBuf::from("/projects/first");
+        let second = PathBuf::from("/projects/second");
+        let pref = ProjectPreference {
+            model: "/models/first.gguf".into(),
+            backend: "llama-server".into(),
+            device: "auto".into(),
+            harness: Some("omp".into()),
+            profile: Default::default(),
+        };
+        c.project_preferences.insert(first.clone(), pref.clone());
+        let mut another = pref.clone();
+        another.model = "/models/second.gguf".into();
+        c.project_preferences
+            .insert(second.clone(), another.clone());
+        assert_eq!(c.saved_project(&first), Some(&pref));
+        assert_eq!(c.saved_project(&second), Some(&another));
+        assert!(c
+            .saved_project(Path::new("/projects/first/child"))
+            .is_none());
+        c.project_preferences.remove(&first);
+        assert!(c.saved_project(&first).is_none());
+        assert_eq!(c.saved_project(&second), Some(&another));
+    }
+
     #[test]
     fn rejects_bad_schema_and_preserves_file() {
         let dir = tempfile::tempdir().unwrap();

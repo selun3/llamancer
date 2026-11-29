@@ -16,6 +16,49 @@ pub enum Action {
     Escape,
     Quit,
 }
+/// Observed milestones, not an estimate of weight-loading percentage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchStage {
+    Preparing,
+    WaitingForModel,
+    CheckingTools,
+    OpeningWindow,
+}
+
+#[derive(Debug)]
+pub struct LaunchProgress {
+    pub model: String,
+    pub backend: String,
+    pub agent: String,
+    pub started: std::time::Instant,
+    pub stage: LaunchStage,
+}
+
+impl LaunchStage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preparing => "Preparing backend / starting server",
+            Self::WaitingForModel => "Waiting for model readiness",
+            Self::CheckingTools => "Checking tool compatibility",
+            Self::OpeningWindow => "Opening agent window",
+        }
+    }
+    /// Indeterminate motion; never claim a percentage without backend evidence.
+    pub fn pulse(self, frame: usize, width: usize) -> String {
+        let width = width.clamp(1, 40);
+        let head = frame % width;
+        (0..width)
+            .map(|i| {
+                if (head + width - i) % width < width.min(3) {
+                    '━'
+                } else {
+                    '─'
+                }
+            })
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub struct App {
     pub tab: usize,
@@ -39,12 +82,15 @@ pub struct App {
     pub setting: usize,
     pub picker: Option<crate::ui::choices::Picker>,
     pub projects: Option<Vec<std::path::PathBuf>>,
+    pub new_project: Option<String>,
     pub folder_browsing: bool,
     pub download_destination: Option<crate::downloads::DestinationChoice>,
     pub project_cursor: usize,
     pub project_return: Option<Group>,
     pub edit: Option<(Field, String)>,
     pub notice: String,
+    pub hub_connection_busy: bool,
+    pub hub_connection_status: Option<crate::huggingface::ConnectionStatus>,
     pub scanning: bool,
     pub candidates: Vec<Group>,
     pub invalid: Vec<(std::path::PathBuf, std::io::ErrorKind)>,
@@ -60,6 +106,7 @@ pub struct App {
     pub launch_advanced: bool,
     pub context_input: Option<String>,
     pub launching_agent: bool,
+    pub launch_progress: Option<LaunchProgress>,
     pub probe_warning: Option<String>,
     pub inspector_scroll: u16,
     pub fit_report: Option<String>,
@@ -69,6 +116,7 @@ pub struct App {
     pub sort: Sort,
     pub profile_editor: Option<crate::models::profile::Editor>,
     pub server: crate::llama::session::Controller,
+    pub resources: Option<crate::llama::telemetry::Sample>,
     pub discovery: crate::huggingface::discovery::Discovery,
     pub downloads: Option<crate::downloads::Controller>,
 }
@@ -91,6 +139,7 @@ impl App {
             &self.config.favorites,
             self.only_favorites,
             self.sort,
+            &self.config.model_activity,
         )
     }
     pub fn selected(&self) -> Option<&Group> {
@@ -154,5 +203,26 @@ mod tests {
         assert!(!app.help && !app.quit);
         app.dispatch(Action::Escape);
         assert!(app.quit);
+    }
+}
+
+#[cfg(test)]
+mod launch_progress_tests {
+    use super::*;
+
+    #[test]
+    fn progress_is_indeterminate_and_safe_at_small_widths() {
+        for stage in [
+            LaunchStage::Preparing,
+            LaunchStage::WaitingForModel,
+            LaunchStage::CheckingTools,
+            LaunchStage::OpeningWindow,
+        ] {
+            assert!(!stage.label().is_empty());
+            assert_eq!(stage.pulse(0, 0).chars().count(), 1);
+            assert_eq!(stage.pulse(usize::MAX, 100).chars().count(), 40);
+            assert_ne!(stage.pulse(0, 12), stage.pulse(1, 12));
+            assert!(!stage.pulse(0, 12).contains('%'));
+        }
     }
 }

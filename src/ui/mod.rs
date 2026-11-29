@@ -5,6 +5,7 @@ pub mod controls;
 pub mod icons;
 mod launch;
 mod library;
+mod project_dialog;
 pub mod theme;
 mod views;
 use crate::app::App;
@@ -172,7 +173,8 @@ fn content_regions(body: Rect, app: &App) -> (Rect, Option<Rect>) {
         && app.profile_editor.is_none()
         && app.fit_report.is_none()
         && app.quarantine_confirmation.is_none()
-        && !app.server.show_logs;
+        && !app.server.show_logs
+        && app.launch_progress.is_none();
     if app.launch_menu.is_some() {
         return (body, None);
     }
@@ -194,7 +196,8 @@ fn content_regions(body: Rect, app: &App) -> (Rect, Option<Rect>) {
     }
 }
 pub fn search_at(area: Rect, app: &App, column: u16, row: u16) -> bool {
-    if app.folder_browsing
+    if app.new_project.is_some()
+        || app.folder_browsing
         || app.launch_menu.is_some()
         || app.launching_agent
         || app.backend_open
@@ -261,7 +264,7 @@ pub fn launch_hit(
     launch::hit(body, app, x, y).map(|h| (h.index, h.key))
 }
 pub fn row_at(area: Rect, app: &App, column: u16, row: u16) -> Option<usize> {
-    if app.folder_browsing {
+    if app.folder_browsing || app.new_project.is_some() {
         return None;
     }
     let (body, _) = content_regions(regions(area)[2], app);
@@ -404,6 +407,15 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_themed(frame, app, &Theme::default());
 }
 
+pub fn new_project_header_hit(area: Rect, x: u16, y: u16) -> bool {
+    chrome::new_project_button(regions(area)[0])
+        .is_some_and(|button| button.contains(ratatui::layout::Position::new(x, y)))
+}
+
+pub fn new_project_dialog_hit(area: Rect, x: u16, y: u16) -> Option<crossterm::event::KeyCode> {
+    project_dialog::hit(area, x, y)
+}
+
 pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     let [header, _, body, footer] = regions(frame.area());
     let palette = Palette::new(theme, app.nerd_icons());
@@ -514,6 +526,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
             || app.fit_report.is_some()
             || app.edit.is_some()
             || app.quarantine_confirmation.is_some()
+            || app.launch_progress.is_some()
         {
             paragraph.wrap(Wrap { trim: false })
         } else {
@@ -526,8 +539,17 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     }
     controls::draw(frame, app, &palette);
     choices::draw(frame, app, &palette);
-    let footer_text = if app.folder_browsing {
+    project_dialog::draw(frame, app, &palette);
+    let footer_text = if app.new_project.is_some() {
+        "Enter create  Esc cancel  Ctrl+U clear"
+    } else if app.folder_browsing {
         "Esc cancel folder selection"
+    } else if app
+        .picker
+        .as_ref()
+        .is_some_and(|p| p.kind == choices::Kind::CommandPalette)
+    {
+        "Type to filter  ↑↓ select  Enter choose  Esc cancel"
     } else if app.picker.is_some() {
         "↑↓ select  Enter choose  Esc cancel"
     } else if app.launch_menu.is_some() {
@@ -543,7 +565,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     } else if app.download_destination.is_some() {
         "↑↓ choose storage  Enter confirm & download  Esc cancel"
     } else if app.projects.is_some() {
-        "Enter select  o open folder  O open root  Esc back"
+        "Enter select  r recall model  F forget record  o open folder  Esc back"
     } else if app.backend_open && app.backend_confirmation.is_some() {
         "y confirm  n cancel  Esc back"
     } else if app.edit.is_some() {
@@ -557,17 +579,19 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     } else if app.details && app.tab == 0 {
         "PgUp/PgDn scroll  Enter close  Esc close  p profile  m fit  l Run model"
     } else if app.backend_open {
-        "↑↓ select  i install  Enter use  v version  c check  p probe  b benchmark  h compare  d remove  x cancel  Esc back"
+        "↑↓ select  i install  Enter use  v version  c check  p probe  Z rollback  b benchmark  h compare  d remove  x cancel  Esc back"
     } else {
         match app.tab {
             0 => "Enter open / double-click  j inspect  p profile  m fit  F3 search  r refresh  ? help",
             1 => "F3 search  s sort  F filters  Enter open/download  ? help",
-            2 => "Enter resume  x pause  ? help",
+            2 => "Enter resume  x pause  c clear history  H show/hide  ? help",
             3 => "Enter agent  P project  g logs  ? help",
             _ => "↑↓ select  Enter edit  T theme  I icons  B backends  P project  G setup  ? help  q quit",
         }
     };
     let footer_text = if footer.width < 60
+        && app.new_project.is_none()
+        && app.picker.is_none()
         && app.backend_confirmation.is_none()
         && app.projects.is_none()
         && app.download_destination.is_none()
@@ -595,6 +619,39 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
         footer_text
     };
     chrome::footer(frame, footer, footer_text, app, &palette);
+}
+
+pub(crate) fn resource_lines(app: &crate::app::App) -> Vec<String> {
+    let Some(sample) = app
+        .resources
+        .as_ref()
+        .filter(|s| s.observed.elapsed().as_secs() < 8)
+    else {
+        return vec!["Local host resources: awaiting sample".into()];
+    };
+    let gib = |bytes: u64| bytes as f64 / 1073741824.0;
+    let mut lines = vec![sample.ram.map_or_else(
+        || "Host RAM: unavailable".into(),
+        |m| format!("Host RAM: {:.1}/{:.1} GiB used", gib(m.used), gib(m.total)),
+    )];
+    if let Some(rss) = sample
+        .server_rss
+        .filter(|_| sample.owned_pid == app.server.owned_pid())
+    {
+        lines.push(format!("Owned server RSS: {:.2} GiB", gib(rss)));
+    }
+    if sample.gpus.is_empty() {
+        lines.push("AMD host VRAM: unavailable".into());
+    }
+    for gpu in &sample.gpus {
+        lines.push(format!(
+            "AMD {} VRAM: {:.1}/{:.1} GiB used (host)",
+            gpu.card,
+            gib(gpu.vram.used),
+            gib(gpu.vram.total)
+        ));
+    }
+    lines
 }
 
 #[cfg(test)]

@@ -232,8 +232,9 @@ pub fn downloads(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let cursor = d.bundle_cursor(&groups);
     f.render_widget(
         Paragraph::new(format!(
-            "{} models  •  {}  •  {}",
+            "{} models  •  {} archived  •  {}  •  {}",
             groups.len(),
+            d.history_count(),
             d.transport.label(),
             d.audit_progress()
                 .map(|a| format!(

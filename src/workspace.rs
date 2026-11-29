@@ -37,6 +37,28 @@ pub fn select(root: &Path, candidate: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Create a new visible direct child; never adopt an existing file or symlink.
+pub fn create(root: &Path, name: &str) -> io::Result<PathBuf> {
+    let contains_control = name.chars().any(char::is_control);
+    let name = name.trim();
+    if name.is_empty()
+        || name.len() > 255
+        || name.starts_with('.')
+        || name.contains(['/', '\\'])
+        || contains_control
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Use one visible folder name, without separators or control characters",
+        ));
+    }
+    let root = root.canonicalize()?;
+    let candidate = root.join(name);
+    // create_dir fails atomically if this name is already present (including symlinks).
+    fs::create_dir(&candidate)?;
+    select(&root, &candidate)
+}
+
 /// Run an optional graphical picker without blocking the terminal event loop.
 pub fn browse(
     initial: &Path,
@@ -162,6 +184,30 @@ mod tests {
         worker.join().unwrap();
         assert!(now.elapsed() < Duration::from_secs(3));
     }
+    #[test]
+    fn creates_new_project_without_adopting_existing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = create(dir.path(), "New project").unwrap();
+        assert_eq!(path, dir.path().canonicalize().unwrap().join("New project"));
+        assert!(path.is_dir());
+        assert!(create(dir.path(), "New project").is_err());
+        fs::write(dir.path().join("file"), "keep").unwrap();
+        assert!(create(dir.path(), "file").is_err());
+        assert_eq!(fs::read_to_string(dir.path().join("file")).unwrap(), "keep");
+        std::os::unix::fs::symlink("/tmp", dir.path().join("external")).unwrap();
+        assert!(create(dir.path(), "external").is_err());
+    }
+
+    #[test]
+    fn rejects_hidden_traversal_and_non_component_names() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["", " ", ".", "..", ".hidden", "a/b", "a\\b", "/tmp", "a\nb"] {
+            assert!(create(dir.path(), name).is_err(), "{name:?}");
+        }
+        assert!(create(dir.path(), &"a".repeat(256)).is_err());
+        assert!(projects(dir.path()).unwrap().is_empty());
+    }
+
     #[test]
     fn direct_visible_projects_only() {
         let dir = tempfile::tempdir().unwrap();
