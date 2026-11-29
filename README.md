@@ -23,7 +23,7 @@ Llamancer 0.2.0 adds project-scoped inference profiles, the command palette, run
 
 | Workspace | Current functionality |
 | --- | --- |
-| Library | Read-only GGUF indexing (including Hugging Face cache snapshot links), shard grouping, search, favorites, inspector, inference profiles, import, hide/restore and recoverable managed-file quarantine |
+| Library | Read-only GGUF indexing (including Hugging Face cache snapshot links), shard grouping, search, favorites, inspector, inference profiles, import, hide/restore recoverable managed-file quarantine and explicitly confirmed purge |
 | Discover | Direct search, repository rankings, author/license/quantization filters, pinned revisions and complete variant selection |
 | Downloads | Unified multipart model queue, automatic sequential resumable transfers, bounded retry, throughput and ETA, explicit per-bundle storage, free-space checks, pinned destination identity, file locking and integrity validation |
 | Server | External attach, managed session, headless router supervisor, router presets, load/unload, logs, Web UI and btop |

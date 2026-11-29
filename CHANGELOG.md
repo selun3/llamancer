@@ -6,6 +6,7 @@
 - Added a command palette, launch progress, library provenance, storage views, live resource telemetry and shareable redacted diagnostics.
 - Added private optional provider credentials, local sequential team controls and rollback to a previously verified backend. OMP remains the default coding agent.
 - Added isolated text acceptance for the pinned OpenCode 2.2.6 executable. OpenCode launch is disabled pending tool, session and runtime isolation acceptance.
+- Added an explicitly confirmed, resumable purge of verified managed quarantine, with projector dependency protection.
 - Added native Linux package builds and disposable distro installation checks.
 
 ## 0.1.0 — 2026-11-28
