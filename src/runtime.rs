@@ -1974,7 +1974,10 @@ impl Runtime {
         }
         if let Some(restore) = self.app.quarantine_confirmation {
             match key.code {
-                KeyCode::Esc | KeyCode::Char('n') => self.app.quarantine_confirmation = None,
+                KeyCode::Esc | KeyCode::Char('n') => {
+                    self.app.quarantine_confirmation = None;
+                    self.app.purge_confirmation = false;
+                }
                 KeyCode::Char('y') => {
                     self.ensure_quarantine_idle()?;
                     let downloads = self
@@ -1982,8 +1985,16 @@ impl Runtime {
                         .downloads
                         .as_mut()
                         .ok_or_else(|| io::Error::other("Queue unavailable"))?;
-                    downloads.quarantine(restore, &self.app.config.endpoint)?;
+                    if self.app.purge_confirmation {
+                        if self.app.config.uses_projector(&downloads.purge_paths()?) {
+                            return Err(io::Error::other("A saved model or project references this projector; remove the dependency first"));
+                        }
+                        downloads.purge(&self.app.config.endpoint)?;
+                    } else {
+                        downloads.quarantine(restore, &self.app.config.endpoint)?;
+                    }
                     self.app.quarantine_confirmation = None;
+                    self.app.purge_confirmation = false;
                     self.app.candidates.clear();
                     self.app.model_cursor = 0;
                     self.app.details = false;
@@ -2581,6 +2592,7 @@ impl Runtime {
                     .ok_or_else(|| io::Error::other("Queue unavailable"))?;
                 d.select_managed_group(&group)?;
                 self.app.tab = 2;
+                self.app.purge_confirmation = false;
                 self.app.quarantine_confirmation = Some(false);
             }
             KeyCode::Char('h') => {
@@ -2808,18 +2820,25 @@ impl Runtime {
             }
             return Ok(());
         }
-        if matches!(key, KeyCode::Char('t' | 'T')) {
+        if matches!(key, KeyCode::Char('t' | 'T' | 'D')) {
             self.ensure_quarantine_idle()?;
             let d = self
                 .app
                 .downloads
-                .as_ref()
+                .as_mut()
                 .ok_or_else(|| io::Error::other("Queue unavailable"))?;
-            if d.bundles().is_empty() {
-                return Err(io::Error::other("Select a visible downloaded model"));
+            d.select_visible_mutation()?;
+            if key == KeyCode::Char('D') {
+                if self.app.config.uses_projector(&d.purge_paths()?) {
+                    return Err(io::Error::other("A saved model or project references this projector; remove the dependency first"));
+                }
+                self.app.purge_confirmation = true;
+                self.app.quarantine_confirmation = Some(false);
+            } else {
+                d.quarantine_targets()?;
+                self.app.purge_confirmation = false;
+                self.app.quarantine_confirmation = Some(key == KeyCode::Char('T'));
             }
-            d.quarantine_targets()?;
-            self.app.quarantine_confirmation = Some(key == KeyCode::Char('T'));
             return Ok(());
         }
         let Some(d) = self.app.downloads.as_mut() else {

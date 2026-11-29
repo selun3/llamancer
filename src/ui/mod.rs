@@ -584,7 +584,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
         match app.tab {
             0 => "Enter open / double-click  j inspect  p profile  m fit  F3 search  r refresh  ? help",
             1 => "F3 search  s sort  F filters  Enter open/download  ? help",
-            2 => "Enter resume  x pause  c clear history  H show/hide  ? help",
+            2 => "Enter resume  x pause  c clear history  D purge quarantine  ? help",
             3 => "Enter agent  P project  g logs  ? help",
             _ => "↑↓ select  Enter edit  T theme  I icons  B backends  P project  G setup  ? help  q quit",
         }
