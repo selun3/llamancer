@@ -177,25 +177,33 @@ impl Config {
     }
 
     pub fn restore_project_profile(&mut self, project: &Path) -> io::Result<()> {
-        let saved = self.saved_project(project).cloned()
+        let saved = self
+            .saved_project(project)
+            .cloned()
             .ok_or_else(|| io::Error::other("No saved profile for project"))?;
         saved.validate()?;
-        self.project_profile_overrides.insert(project.to_owned(), ProjectProfileOverride {
-            model: saved.model,
-            profile: saved.profile,
-        });
+        self.project_profile_overrides.insert(
+            project.to_owned(),
+            ProjectProfileOverride {
+                model: saved.model,
+                profile: saved.profile,
+            },
+        );
         Ok(())
     }
 
     pub fn project_profile_active(&self, model: &Path) -> bool {
-        self.project_dir.as_ref()
+        self.project_dir
+            .as_ref()
             .and_then(|project| self.project_profile_overrides.get(project))
             .is_some_and(|entry| entry.model == model)
     }
 
     pub fn stored_profile(&self, model: &Path) -> Option<&crate::models::profile::Profile> {
         if self.project_profile_active(model) {
-            return self.project_dir.as_ref()
+            return self
+                .project_dir
+                .as_ref()
                 .and_then(|project| self.project_profile_overrides.get(project))
                 .map(|entry| &entry.profile);
         }
@@ -204,8 +212,11 @@ impl Config {
 
     pub fn stored_profile_mut(&mut self, model: PathBuf) -> &mut crate::models::profile::Profile {
         if self.project_profile_active(&model) {
-            if let Some(entry) = self.project_dir.as_ref()
-                .and_then(|project| self.project_profile_overrides.get_mut(project)) {
+            if let Some(entry) = self
+                .project_dir
+                .as_ref()
+                .and_then(|project| self.project_profile_overrides.get_mut(project))
+            {
                 return &mut entry.profile;
             }
         }
@@ -428,27 +439,52 @@ mod tests {
         let model = PathBuf::from("/models/test.gguf");
         let mut profile = crate::models::profile::Profile::default();
         profile.engine.context_size = Some(8192);
-        c.project_preferences.insert(project.clone(), ProjectPreference {
-            model: model.clone(), backend: "llama-server".into(), device: "auto".into(),
-            harness: None, profile,
-        });
-        c.profiles.entry(model.clone()).or_default().engine.context_size = Some(4096);
+        c.project_preferences.insert(
+            project.clone(),
+            ProjectPreference {
+                model: model.clone(),
+                backend: "llama-server".into(),
+                device: "auto".into(),
+                harness: None,
+                profile,
+            },
+        );
+        c.profiles
+            .entry(model.clone())
+            .or_default()
+            .engine
+            .context_size = Some(4096);
         c.restore_project_profile(&project).unwrap();
-        assert_eq!(c.stored_profile(&model).unwrap().engine.context_size, Some(4096));
+        assert_eq!(
+            c.stored_profile(&model).unwrap().engine.context_size,
+            Some(4096)
+        );
         c.project_dir = Some(project.clone());
-        assert_eq!(c.stored_profile(&model).unwrap().engine.context_size, Some(8192));
+        assert_eq!(
+            c.stored_profile(&model).unwrap().engine.context_size,
+            Some(8192)
+        );
         c.stored_profile_mut(model.clone()).engine.context_size = Some(16384);
-        assert_eq!(c.profiles.get(&model).unwrap().engine.context_size, Some(4096));
+        assert_eq!(
+            c.profiles.get(&model).unwrap().engine.context_size,
+            Some(4096)
+        );
         assert!(c.stored_profile(Path::new("/models/other.gguf")).is_none());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
         c.project_dir = Some("/projects/two".into());
-        assert_eq!(c.stored_profile(&model).unwrap().engine.context_size, Some(4096));
+        assert_eq!(
+            c.stored_profile(&model).unwrap().engine.context_size,
+            Some(4096)
+        );
         c.project_dir = Some(project.clone());
         c.project_profile_overrides.remove(&project);
-        assert_eq!(c.stored_profile(&model).unwrap().engine.context_size, Some(4096));
+        assert_eq!(
+            c.stored_profile(&model).unwrap().engine.context_size,
+            Some(4096)
+        );
     }
 
     #[test]
