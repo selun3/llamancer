@@ -1,0 +1,53 @@
+# Harness compatibility research — initial evidence
+
+Status: research draft (2026-11-29). Tracks #142, #150–#152. No new supported harness is declared by this document. Upstream documentation is not an installed-version or end-to-end test. Pin exact versions and revisions before reporting verification.
+
+## Initial matrix
+
+| Harness | Current evidence / candidate route | Outstanding gate |
+| --- | --- | --- |
+| OMP / Pi | Existing Llamancer adapters; preserve behavior | Regression and team capability checks for installed versions |
+| OpenCode | Official docs describe custom OpenAI-compatible providers and model selection; Hugging Face documents local llama.cpp | Scoped configuration, exact model, tool stream, no unintended remote activity |
+| Hermes Agent | Official docs describe custom OpenAI-compatible endpoints and local llama.cpp | Scoped profile, auxiliary providers/fallbacks, tool stream, session and daemon isolation |
+| Codex CLI | Official docs describe noninteractive CLI, SDK and App Server; Responses-based provider integration needs verification for local endpoint | Pin version, Responses events, approvals, model compatibility, no silent fallback |
+| Claude Code | Official docs discuss gateway configuration and authentication | Verify supported protocol/auth and local compatibility; do not presume OpenAI Chat Completions works |
+| Aider | Official docs describe OpenAI-compatible endpoints | Exact model mapping, scoped config, no implicit commits, data egress |
+| Goose | Official docs describe local inference and multiple providers | Exact externally managed llama.cpp endpoint, tools, sessions and isolation |
+| OpenClaw | Hugging Face describes local agent use | Separate persistent gateway/service lifecycle and security decision |
+
+Sources (living documentation, not version pins):
+- https://opencode.ai/docs/models/ and https://opencode.ai/docs/providers
+- https://hermes-agent.nousresearch.com/docs/integrations/providers and https://hermes-agent.nousresearch.com/docs/user-guide/features/fallback-providers
+- https://developers.openai.com/blog/codex-as-a-platform and https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server
+- https://code.claude.com/docs/en/settings and https://code.claude.com/docs/en/claude-code-on-the-web
+- https://aider.chat/docs/llms/openai-compat.html
+- https://block.github.io/goose/
+- https://huggingface.co/docs/hub/en/agents-local
+
+## Proposed contract
+
+For each adapter record executable identity and version, configuration precedence, protocol and endpoint, selected model identifier, context/tool capability, credential mechanism, project directory, session and cancellation semantics, ownership, and separate evidence status for each feature. A discovered executable is not proof of compatibility.
+
+Use a local fixture server with deterministic model discovery and synthetic tool calls. Cover Chat Completions and Responses independently; add Messages only if required and supported. Assertions: exact model and endpoint, correct tool call IDs and stream termination, no unapproved provider fallback, bounded timeout, invalid/malformed response behavior, credentials never in args/logs, no global configuration change. Test actual harness binaries in isolated home/config and a temporary Git project; enforce network isolation rather than merely assuming a local base URL prevents telemetry or auxiliary provider calls. No external paid requests or user project contents.
+
+## Decision gates
+
+1. OpenCode and Hermes are first candidates for direct local launch; Aider is a low-complexity alternative to evaluate.
+2. Codex basic launch and programmatic App Server are distinct tasks. Prove the actual protocol on pinned versions.
+3. Claude Code and Goose remain capability-gated. Avoid implementing a general protocol translator without evidence of need.
+4. OpenClaw stays experimental. No gateway installs or lifecycle management as a side effect of launching a coding agent.
+5. Cross-harness teams require structured task/session events, cancellation, permission enforcement and worktree isolation. A common MCP interface alone is not a delegation protocol. Prefer OMP-native teams first (#133).
+
+## UX candidate
+
+Keep OMP default. Settings lists installed and candidate harnesses separately, with version and installation guidance. Run selects compatible harness/model/project, shows why unavailable combinations cannot run, and never switches to cloud implicitly. Project defaults and advanced team features remain optional.
+
+## Open work
+
+- [ ] Record exact upstream version and installed version for every tested harness.
+- [ ] Add offline fixture and protocol regression tests.
+- [ ] Test scoped config, authentication and egress on actual binaries.
+- [ ] Run small-model smoke tests and Kitty interaction on Linux; validate ROCm/Vulkan on Andromeda when available.
+- [ ] Produce ADR with go/no-go per adapter and cross-harness workflow.
+
+Initial evidence is documentary only. No harness binaries or paid provider calls were run in this spike.
