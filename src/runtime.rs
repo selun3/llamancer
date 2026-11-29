@@ -368,23 +368,29 @@ impl Runtime {
             return;
         }
         let ready = server.snapshot.as_ref().is_some_and(|snapshot| {
-            self.app.candidates.iter().find(|group| {
-                models::library::identity(group) == pending.preference.model
-            }).is_some_and(|group| {
-                if snapshot.router {
-                    let id = crate::llama::router::id(group);
-                    snapshot.models.iter().any(|model| model.id == id && model.state() == "loaded")
-                } else {
-                    server.is_single_model(group) && !snapshot.models.is_empty()
-                }
-            })
+            self.app
+                .candidates
+                .iter()
+                .find(|group| models::library::identity(group) == pending.preference.model)
+                .is_some_and(|group| {
+                    if snapshot.router {
+                        let id = crate::llama::router::id(group);
+                        snapshot
+                            .models
+                            .iter()
+                            .any(|model| model.id == id && model.state() == "loaded")
+                    } else {
+                        server.is_single_model(group) && !snapshot.models.is_empty()
+                    }
+                })
         });
         if server.busy() || !server.owns_server() || !ready {
             self.pending_project = Some(pending);
             return;
         }
         let mut next = self.app.config.clone();
-        next.project_preferences.insert(pending.project, pending.preference);
+        next.project_preferences
+            .insert(pending.project, pending.preference);
         if next != self.app.config {
             if let Err(error) = self.persist(next) {
                 self.app.notice = format!("Project preferences not saved: {error}");
@@ -622,15 +628,24 @@ impl Runtime {
                 )));
             }
         }
-        let preference = self.app.config.project_dir.as_ref().filter(|p| p.is_dir()).map(|p| {
-            (p.clone(), config::ProjectPreference {
-                model: identity.clone(),
-                backend: self.app.config.server_binary.clone(),
-                device: self.app.config.device.clone(),
-                harness: agent.then(|| self.app.config.default_agent.clone()),
-                profile: self.app.config.effective_profile(&group),
-            })
-        });
+        let preference = self
+            .app
+            .config
+            .project_dir
+            .as_ref()
+            .filter(|p| p.is_dir())
+            .map(|p| {
+                (
+                    p.clone(),
+                    config::ProjectPreference {
+                        model: identity.clone(),
+                        backend: self.app.config.server_binary.clone(),
+                        device: self.app.config.device.clone(),
+                        harness: agent.then(|| self.app.config.default_agent.clone()),
+                        profile: self.app.config.effective_profile(&group),
+                    },
+                )
+            });
         self.app.server.cancel_owned_refresh();
         let mut exclusive = false;
         let target = if self.app.server.owns_server()
