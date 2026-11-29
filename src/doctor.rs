@@ -117,13 +117,16 @@ fn load_config(root: &Path) -> io::Result<Config> {
 }
 
 pub fn run() -> io::Result<()> {
-    let config = load_config(
-        &crate::config::config_dir()
-            .map_err(|_| io::Error::other("No XDG configuration directory"))?,
-    )?;
+    let config_root = crate::config::config_dir()
+        .map_err(|_| io::Error::other("No XDG configuration directory"))?;
+    let config = load_config(&config_root)?;
     let root: Option<PathBuf> = backends::root().ok();
     let path = std::env::var_os("PATH");
     println!("{}", report(&config, root.as_deref(), path.as_deref()));
+    match crate::diagnostics::summary(&config_root) {
+        Ok(summary) => println!("\n{summary}"),
+        Err(_) => println!("\nWARN Diagnostic history unavailable; check local file permissions."),
+    }
     Ok(())
 }
 
