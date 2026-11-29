@@ -533,6 +533,13 @@ pub fn remove(root: &Path, asset: Asset, selected: &str) -> io::Result<()> {
     fs::remove_dir_all(target)?;
     File::open(root)?.sync_all()
 }
+/// Match only an existing receipt-backed catalog installation, never an
+/// arbitrary externally configured path or symlink alias.
+pub fn installed_asset(root: &Path, binary: &str) -> Option<Asset> {
+    RELEASES.iter().flat_map(|release| Kind::ALL.into_iter().filter_map(|kind| catalog_version(kind, release)))
+        .find(|asset| asset.binary(root).to_str() == Some(binary) && asset.installed(root))
+}
+
 pub fn hardware() -> String {
     let Ok(cards) = fs::read_dir("/sys/class/drm") else {
         return "GPU information unavailable".into();
