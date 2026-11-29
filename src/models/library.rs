@@ -253,14 +253,27 @@ mod tests {
         let mut activity = BTreeMap::new();
         activity.insert(
             identity(&groups[0]),
-            Activity { last_ready: Some(20), last_download: Some(10) },
+            Activity {
+                last_ready: Some(20),
+                last_download: Some(10),
+            },
         );
         activity.insert(
             identity(&groups[1]),
-            Activity { last_ready: None, last_download: Some(30) },
+            Activity {
+                last_ready: None,
+                last_download: Some(30),
+            },
         );
         assert_eq!(
-            visible(&groups, "", &BTreeSet::new(), false, Sort::default(), &activity),
+            visible(
+                &groups,
+                "",
+                &BTreeSet::new(),
+                false,
+                Sort::default(),
+                &activity
+            ),
             vec![1, 0, 2, 3]
         );
         assert_eq!(Sort::SizeDescending.next(), Sort::Recent);
@@ -271,14 +284,31 @@ mod tests {
         let groups = vec![sample("Z", 100, 15), sample("A", 200, 7)];
         let favorites = BTreeSet::from([identity(&groups[0])]);
         assert_eq!(
-            visible(&groups, "qwen q4_k_m", &favorites, false, Sort::Name, &BTreeMap::new()),
+            visible(
+                &groups,
+                "qwen q4_k_m",
+                &favorites,
+                false,
+                Sort::Name,
+                &BTreeMap::new()
+            ),
             vec![0]
         );
         assert_eq!(
-            visible(&groups, "", &favorites, false, Sort::SizeDescending, &BTreeMap::new()),
+            visible(
+                &groups,
+                "",
+                &favorites,
+                false,
+                Sort::SizeDescending,
+                &BTreeMap::new()
+            ),
             vec![1, 0]
         );
-        assert_eq!(visible(&groups, "", &favorites, true, Sort::Name, &BTreeMap::new()), vec![0]);
+        assert_eq!(
+            visible(&groups, "", &favorites, true, Sort::Name, &BTreeMap::new()),
+            vec![0]
+        );
         assert_eq!(quantization(Some(999)), "Type 999");
     }
 }
