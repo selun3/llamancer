@@ -2371,10 +2371,13 @@ impl Controller {
     }
 
     pub fn purge_paths(&self) -> io::Result<Vec<PathBuf>> {
-        self.purge_targets()?
-            .into_iter()
-            .map(|i| quarantine::expected(&self.queue.items[i]))
-            .collect()
+        let mut paths = Vec::new();
+        for index in self.purge_targets()? {
+            let item = &self.queue.items[index];
+            paths.push(quarantine::expected(item)?);
+            paths.push(quarantine::expected_quarantine(item)?);
+        }
+        Ok(paths)
     }
 
     pub fn purge(&mut self, endpoint: &str) -> io::Result<()> {
@@ -2382,6 +2385,12 @@ impl Controller {
             return Err(io::Error::other("Wait for active transfer or mutation"));
         }
         let indices = self.purge_targets()?;
+        for &i in &indices {
+            let item = &self.queue.items[i];
+            if item.state == State::Quarantined {
+                quarantine::check_new_purge(item)?;
+            }
+        }
         let old = self.queue.items.clone();
         for &i in &indices {
             self.queue.items[i].state = State::Purging;

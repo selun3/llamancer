@@ -1,0 +1,34 @@
+name: OpenCode V2 offline acceptance
+on:
+  pull_request:
+    paths:
+      - 'src/agents/opencode.rs'
+      - 'examples/opencode_fixture_config.rs'
+      - 'tests/opencode_v2_smoke.py'
+      - 'tests/harness_fixture.py'
+      - '.github/workflows/opencode-fixture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install only the pinned harness in ephemeral runner storage
+        run: npm install --prefix "$RUNNER_TEMP/opencode-fixture" --no-audit --no-fund @opencode/cli@2.2.6
+      - run: cargo build --locked --example opencode_fixture_config
+      - name: Run actual harness without external network or account credentials
+        env:
+          CLI: ${{ runner.temp }}/opencode-fixture/node_modules/.bin/opencode
+        run: |
+          node_path="$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin"
+          sudo unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH="$5" /usr/bin/python3 -B "$2" "$3" "$4"
+          ' _ "$USER" "$PWD/tests/opencode_v2_smoke.py" "$CLI" "$PWD/target/debug/examples/opencode_fixture_config" "$node_path"

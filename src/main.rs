@@ -455,10 +455,11 @@ fn main() -> io::Result<()> {
                     &runtime.theme,
                 );
             }
-            let wants_paste =
-                runtime.app.edit.as_ref().is_some_and(|(field, _)| {
-                    *field == llamancer::settings::Field::HuggingFaceToken
-                });
+            let wants_paste = runtime
+                .app
+                .edit
+                .as_ref()
+                .is_some_and(|(field, _)| field.secret());
             if wants_paste != credential_paste {
                 if wants_paste {
                     execute!(io::stdout(), EnableBracketedPaste)?;

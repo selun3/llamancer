@@ -31,6 +31,30 @@ pub(super) fn expected(item: &Item) -> io::Result<PathBuf> {
         .join(&item.file.revision)
         .join(&item.file.name))
 }
+pub(super) fn expected_quarantine(item: &Item) -> io::Result<PathBuf> {
+    let path = expected(item)?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| io::Error::other("Invalid managed file name"))?;
+    Ok(path.with_file_name(quarantine_name(name)))
+}
+
+pub(super) fn check_new_purge(item: &Item) -> io::Result<()> {
+    let destination = Destination::open_existing(item)?;
+    let receipt = item
+        .receipt
+        .as_ref()
+        .ok_or_else(|| io::Error::other("Missing ownership receipt"))?;
+    let trash = Destination::fd_path(&destination.parent).join(quarantine_name(&destination.leaf));
+    if path_state(&destination.path(), receipt)? || !path_state(&trash, receipt)? {
+        return Err(io::Error::other(
+            "Expected an intact quarantine and an absent original path",
+        ));
+    }
+    Ok(())
+}
+
 fn path_state(path: &Path, receipt: &Receipt) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(m) if receipt.matches(&m) => Ok(true),
@@ -514,7 +538,9 @@ mod tests {
         assert!(purge_items(vec![item.clone()], EPHEMERAL_ENDPOINT, &cancel).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"abcdef");
         item.state = State::Complete;
+        assert!(check_new_purge(&item).is_err());
         move_items(vec![item.clone()], false, EPHEMERAL_ENDPOINT, &cancel).unwrap();
+        check_new_purge(&item).unwrap();
         item.state = State::Purging;
         let trash = path.with_file_name(quarantine_name("model.gguf"));
         let open = File::open(&trash).unwrap();
@@ -524,6 +550,7 @@ mod tests {
         purge_items(vec![item.clone()], EPHEMERAL_ENDPOINT, &cancel).unwrap();
         assert!(!trash.exists());
         assert!(!path.exists());
+        assert!(check_new_purge(&item).is_err());
         purge_items(vec![item.clone()], EPHEMERAL_ENDPOINT, &cancel).unwrap();
         reconcile(&mut item);
         assert_eq!(item.state, State::Purging);

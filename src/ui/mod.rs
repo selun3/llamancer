@@ -579,7 +579,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     } else if app.details && app.tab == 0 {
         "PgUp/PgDn scroll  Enter close  Esc close  p profile  m fit  l Run model"
     } else if app.backend_open {
-        "↑↓ select  i install  Enter use  v version  c check  p probe  b benchmark  h compare  d remove  x cancel  Esc back"
+        "↑↓ select  i install  Enter use  v version  c check  p probe  Z rollback  b benchmark  h compare  d remove  x cancel  Esc back"
     } else {
         match app.tab {
             0 => "Enter open / double-click  j inspect  p profile  m fit  F3 search  r refresh  ? help",
