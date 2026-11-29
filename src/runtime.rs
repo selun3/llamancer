@@ -249,7 +249,9 @@ impl Runtime {
         let mut next = self.app.config.clone();
         for group in &self.app.candidates {
             let id = models::library::identity(group);
-            let completed_at = downloads.hub_origin(group).and_then(|origin| origin.completed_at);
+            let completed_at = downloads
+                .hub_origin(group)
+                .and_then(|origin| origin.completed_at);
             let old = next.model_activity.get(&id).copied().unwrap_or_default();
             let updated = old.with_download(completed_at);
             if updated == models::library::Activity::default() {
