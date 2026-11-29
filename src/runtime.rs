@@ -1240,6 +1240,42 @@ impl Runtime {
             return Ok(());
         };
         match p.kind {
+            Kind::CommandPalette => {
+                use crate::ui::choices::PaletteAction as P;
+                let action =
+                    P::from_label(&value).ok_or_else(|| io::Error::other("Unknown command"))?;
+                match action {
+                    P::Library => self.app.dispatch(Action::Select(0)),
+                    P::Discover => self.app.dispatch(Action::Select(1)),
+                    P::Downloads => self.app.dispatch(Action::Select(2)),
+                    P::Server => self.app.dispatch(Action::Select(3)),
+                    P::Settings => self.app.dispatch(Action::Select(4)),
+                    P::Projects => self.open_projects()?,
+                    P::NewProject => self.open_new_project()?,
+                    P::Backends => {
+                        self.app.dispatch(Action::Select(3));
+                        self.handle_key(KeyEvent::new(KeyCode::Char('B'), KeyModifiers::NONE))?;
+                    }
+                    P::Setup => {
+                        self.app.setup_open = true;
+                        self.app.notice.clear();
+                    }
+                    P::Scan => self.scan()?,
+                    P::Providers | P::Storage => {
+                        self.app.dispatch(Action::Select(4));
+                        let category = if action == P::Providers {
+                            "Providers"
+                        } else {
+                            "Storage"
+                        };
+                        self.app.setting = Field::ALL
+                            .iter()
+                            .position(|f| f.category() == category)
+                            .unwrap_or(0);
+                    }
+                    P::Help => self.app.dispatch(Action::ToggleHelp),
+                }
+            }
             Kind::Sort => {
                 if self.app.discovery.repo.is_some() {
                     self.app.discovery.variant_sort = [
@@ -1424,12 +1460,29 @@ impl Runtime {
             }
             return Ok(Effect::None);
         }
+        if key.code == KeyCode::Char('k') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if self
+                .app
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.kind == crate::ui::choices::Kind::CommandPalette)
+            {
+                self.app.picker = None;
+            } else if !self.modal() && !self.app.benchmark_open {
+                self.open_picker(crate::ui::choices::Kind::CommandPalette);
+            }
+            return Ok(Effect::None);
+        }
         if let Some(p) = self.app.picker.as_mut() {
             match key.code {
                 KeyCode::Esc => self.app.picker = None,
                 KeyCode::Up => p.cursor = p.cursor.saturating_sub(1),
                 KeyCode::Down => p.cursor = (p.cursor + 1).min(p.options.len().saturating_sub(1)),
                 KeyCode::Enter => self.apply_picker()?,
+                _ if p.kind == crate::ui::choices::Kind::CommandPalette => {
+                    edit_text(&mut p.query, key, 128);
+                    p.update_palette();
+                }
                 _ => {}
             }
             return Ok(Effect::None);
