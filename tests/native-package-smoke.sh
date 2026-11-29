@@ -5,6 +5,7 @@ binary=/usr/bin/llamancer
 test "$("$binary" --version)" = "llamancer $version"
 test -s /usr/share/licenses/llamancer/LICENSE
 test -s /usr/share/licenses/llamancer/third-party-notices/inventory.json
+gzip -t /usr/share/man/man1/llamancer.1.gz
 test -s /usr/share/icons/hicolor/scalable/apps/llamancer.svg
 grep -Fx 'ExecStart=/usr/bin/llamancer serve' /usr/lib/systemd/user/llamancer.service
 python3 tests/package_documentation.py /usr/share/doc/llamancer

@@ -23,3 +23,4 @@ cp -a /package-root/usr "%{buildroot}/"
 %license %{_licensedir}/llamancer
 %{_datadir}/icons/hicolor/scalable/apps/llamancer.svg
 %{_prefix}/lib/systemd/user/llamancer.service
+%{_mandir}/man1/llamancer.1.gz
