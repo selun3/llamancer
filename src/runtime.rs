@@ -2155,7 +2155,8 @@ impl Runtime {
         match key {
             KeyCode::Char('t') if Field::ALL[self.app.setting] == Field::HuggingFaceToken => {
                 if self.hub_connection.is_none() {
-                    self.hub_connection = Some(Job::start(|_| crate::huggingface::test_connection())?);
+                    self.hub_connection =
+                        Some(Job::start(|_| crate::huggingface::test_connection())?);
                     self.app.hub_connection_busy = true;
                     self.app.hub_connection_status = None;
                     self.app.notice = "Checking Hugging Face authentication…".into();
