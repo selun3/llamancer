@@ -26,9 +26,19 @@ pub enum PaletteAction {
 
 impl PaletteAction {
     pub const ALL: &'static [Self] = &[
-        Self::Library, Self::Discover, Self::Downloads, Self::Server, Self::Settings,
-        Self::Projects, Self::NewProject, Self::Backends, Self::Setup, Self::Scan,
-        Self::Providers, Self::Storage, Self::Help,
+        Self::Library,
+        Self::Discover,
+        Self::Downloads,
+        Self::Server,
+        Self::Settings,
+        Self::Projects,
+        Self::NewProject,
+        Self::Backends,
+        Self::Setup,
+        Self::Scan,
+        Self::Providers,
+        Self::Storage,
+        Self::Help,
     ];
 
     pub fn label(self) -> &'static str {
@@ -50,13 +60,17 @@ impl PaletteAction {
     }
 
     pub fn from_label(label: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|action| action.label() == label)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|action| action.label() == label)
     }
 }
 
 fn palette_matches(query: &str) -> Vec<String> {
     let query = query.to_lowercase();
-    PaletteAction::ALL.iter()
+    PaletteAction::ALL
+        .iter()
         .map(|action| action.label())
         .filter(|label| {
             let label = label.to_lowercase();
@@ -101,7 +115,10 @@ impl Picker {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let palette: Vec<_> = PaletteAction::ALL.iter().map(|action| action.label()).collect();
+        let palette: Vec<_> = PaletteAction::ALL
+            .iter()
+            .map(|action| action.label())
+            .collect();
         let choices: &[&str] = match kind {
             CommandPalette => &palette,
             Sort if app.discovery.repo.is_some() => &[
@@ -298,7 +315,12 @@ pub fn hit(screen: Rect, app: &App, x: u16, y: u16) -> Option<usize> {
     }
     let (offset, capacity) = viewport(p.cursor, rect.height, 3 + extra);
     let pos = Position::new(x, y);
-    let rows = Rect::new(rect.x + 1, rect.y + 1 + extra, rect.width - 2, rect.height - 3 - extra);
+    let rows = Rect::new(
+        rect.x + 1,
+        rect.y + 1 + extra,
+        rect.width - 2,
+        rect.height - 3 - extra,
+    );
     if !rows.contains(pos) {
         return None;
     }
@@ -367,7 +389,10 @@ mod palette_tests {
     use super::*;
     #[test]
     fn search_is_case_insensitive_and_all_words_match() {
-        assert_eq!(palette_matches("API provider"), vec!["Settings: Providers / API keys"]);
+        assert_eq!(
+            palette_matches("API provider"),
+            vec!["Settings: Providers / API keys"]
+        );
         assert_eq!(palette_matches("NEW project"), vec!["Create new project…"]);
         assert!(palette_matches("nonexistent").is_empty());
         for action in PaletteAction::ALL {
