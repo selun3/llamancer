@@ -727,6 +727,7 @@ impl Runtime {
             || self.app.backend_open
             || self.app.setup_open
             || self.app.projects.is_some()
+            || self.app.new_project.is_some()
             || self.app.fit_report.is_some()
             || self.app.download_destination.is_some()
             || self.app.show_invalid
@@ -829,6 +830,38 @@ impl Runtime {
             _ => {}
         }
     }
+    pub fn open_new_project(&mut self) -> io::Result<()> {
+        if self.modal() {
+            return Ok(());
+        }
+        if self.app.config.workspace_root.is_none() {
+            return Err(io::Error::other("Set workspace root in Settings first"));
+        }
+        self.blur_search();
+        self.app.notice.clear();
+        self.app.new_project = Some(String::new());
+        Ok(())
+    }
+
+    fn create_project(&mut self, name: &str) -> io::Result<()> {
+        let root = self
+            .app
+            .config
+            .workspace_root
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Set workspace root first"))?;
+        let path = crate::workspace::create(root, name)?;
+        let mut next = self.app.config.clone();
+        next.project_dir = Some(path);
+        if let Err(error) = self.persist(next) {
+            return Err(io::Error::other(format!(
+                "Folder created but selection not saved; select it with P: {error}"
+            )));
+        }
+        self.app.notice = "New project created and selected".into();
+        Ok(())
+    }
+
     pub fn open_projects(&mut self) -> io::Result<()> {
         let root =
             self.app.config.workspace_root.as_ref().ok_or_else(|| {
@@ -1057,6 +1090,26 @@ impl Runtime {
     pub fn handle_key(&mut self, key: KeyEvent) -> io::Result<Effect> {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.app.dispatch(Action::Quit);
+            return Ok(Effect::None);
+        }
+        if let Some(mut name) = self.app.new_project.take() {
+            match key.code {
+                KeyCode::Esc => self.app.notice.clear(),
+                KeyCode::Enter => {
+                    if let Err(error) = self.create_project(&name) {
+                        self.app.notice = error.to_string();
+                        self.app.new_project = Some(name);
+                    }
+                }
+                _ => {
+                    edit_text(&mut name, key, 255);
+                    self.app.new_project = Some(name);
+                }
+            }
+            return Ok(Effect::None);
+        }
+        if key.code == KeyCode::Char('n') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.open_new_project()?;
             return Ok(Effect::None);
         }
         if self.app.folder_browsing {
