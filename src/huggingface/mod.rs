@@ -69,12 +69,12 @@ fn token_path() -> Option<std::path::PathBuf> {
         .or_else(|| absolute("XDG_CACHE_HOME").map(|p| p.join("huggingface/token")))
         .or_else(|| absolute("HOME").map(|p| p.join(".cache/huggingface/token")))
 }
-fn valid_token(value: &str) -> Option<String> {
+pub(crate) fn valid_token(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty() && value.len() <= 4096 && value.bytes().all(|b| b.is_ascii_graphic()))
         .then(|| value.to_owned())
 }
-fn cached_token(path: &std::path::Path) -> Option<String> {
+pub(crate) fn cached_token(path: &std::path::Path) -> Option<String> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -97,7 +97,7 @@ fn cached_token(path: &std::path::Path) -> Option<String> {
     }
     valid_token(&text)
 }
-fn managed_directory(root: &std::path::Path, create: bool) -> io::Result<std::path::PathBuf> {
+pub(crate) fn managed_directory(root: &std::path::Path, create: bool) -> io::Result<std::path::PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let dir = root.join("credentials");
     let root_meta = std::fs::symlink_metadata(root)?;
@@ -129,12 +129,19 @@ fn managed_token(root: &std::path::Path) -> Option<String> {
 
 /// Dedicated private file; never serialize the credential into ordinary settings.
 pub fn save_managed_token(root: &std::path::Path, value: &str) -> io::Result<()> {
+    save_named_token(root, "huggingface", value)
+}
+
+pub(crate) fn save_named_token(root: &std::path::Path, id: &str, value: &str) -> io::Result<()> {
+    if !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || id.is_empty() {
+        return Err(io::Error::other("Invalid credential identifier"));
+    }
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let token = valid_token(value)
         .ok_or_else(|| io::Error::other("Enter one nonempty ASCII token without whitespace"))?;
     let dir = managed_directory(root, true)?;
-    let path = dir.join("huggingface");
+    let path = dir.join(id);
     if std::fs::symlink_metadata(&path).is_ok() && cached_token(&path).is_none() {
         return Err(io::Error::other(
             "Existing credential file is unsafe; inspect permissions",
@@ -151,12 +158,19 @@ pub fn save_managed_token(root: &std::path::Path, value: &str) -> io::Result<()>
 
 /// Remove only the credential owned by Llamancer, not HF_TOKEN or CLI cache.
 pub fn remove_managed_token(root: &std::path::Path) -> io::Result<()> {
+    remove_named_token(root, "huggingface")
+}
+
+pub(crate) fn remove_named_token(root: &std::path::Path, id: &str) -> io::Result<()> {
+    if !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || id.is_empty() {
+        return Err(io::Error::other("Invalid credential identifier"));
+    }
     let dir = match managed_directory(root, false) {
         Ok(dir) => dir,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    let path = dir.join("huggingface");
+    let path = dir.join(id);
     if std::fs::symlink_metadata(&path).is_ok() && cached_token(&path).is_none() {
         return Err(io::Error::other(
             "Existing credential file is unsafe; inspect permissions",
