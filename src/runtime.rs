@@ -210,10 +210,15 @@ impl Runtime {
                     }
                     Ok(BackendResult::Select(path, device)) => {
                         let mut next = self.app.config.clone();
-                        let previous_verified = self.app.backend_root.as_ref().is_some_and(|root| {
-                            backends::installed_asset(root, &next.server_binary).is_some()
-                        });
-                        next.select_backend(path.to_string_lossy().into_owned(), device, previous_verified);
+                        let previous_verified =
+                            self.app.backend_root.as_ref().is_some_and(|root| {
+                                backends::installed_asset(root, &next.server_binary).is_some()
+                            });
+                        next.select_backend(
+                            path.to_string_lossy().into_owned(),
+                            device,
+                            previous_verified,
+                        );
                         match self.persist(next) {
                             Ok(()) => {
                                 "Backend selected. Return to Server or Library to start inference."
@@ -2187,13 +2192,21 @@ impl Runtime {
             .clone()
             .ok_or_else(|| io::Error::other("No backend storage directory"))?;
         let asset = if action == 'Z' {
-            let previous = self.app.config.previous_backend.as_ref()
+            let previous = self
+                .app
+                .config
+                .previous_backend
+                .as_ref()
                 .ok_or_else(|| io::Error::other("No previous verified backend recorded"))?;
-            backends::installed_asset(&root, &previous.binary)
-                .ok_or_else(|| io::Error::other("Previous backend is missing or no longer verified"))?
+            backends::installed_asset(&root, &previous.binary).ok_or_else(|| {
+                io::Error::other("Previous backend is missing or no longer verified")
+            })?
         } else {
-            backends::catalog_version(Kind::ALL[self.app.backend_cursor], backends::RELEASES[self.app.backend_version])
-                .ok_or_else(|| io::Error::other("No official asset for this architecture"))?
+            backends::catalog_version(
+                Kind::ALL[self.app.backend_cursor],
+                backends::RELEASES[self.app.backend_version],
+            )
+            .ok_or_else(|| io::Error::other("No official asset for this architecture"))?
         };
         if matches!(action, 's' | 'd' | 'b' | 'Z')
             && (self.app.server.polling()
