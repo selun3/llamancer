@@ -99,7 +99,14 @@ impl Picker {
                 "Use backend defaults",
                 "Reset custom sampling overrides",
             ],
-            Category => &["Storage", "Inference", "Agent", "Workspace", "Appearance"],
+            Category => &[
+                "Storage",
+                "Inference",
+                "Agent",
+                "Providers",
+                "Workspace",
+                "Appearance",
+            ],
             Context(_) => &[
                 "auto",
                 "8192",
