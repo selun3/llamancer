@@ -452,12 +452,13 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
             ),
         )
     } else if app.help {
-        ("Help", "Tab / arrows / 1–5: navigate; click tab or row, scroll to select\nCtrl+K: searchable command palette\nLibrary: r scan, x cancel, Up/Down select, Enter launch menu, j details (PgUp/PgDn scroll)\n/: search, s: sort, f: favorite, v: favorites only, p: inference profile, m: memory advisory, V: verify managed model, l: start single model, i: invalid files, h: hide model, t: quarantine\nDiscover: / search, Enter open, d queue, n next page\nDownloads: r resume, V audit SHA-256, F retry fresh (keeps partial), R run queue, x pause, t quarantine, T restore, z remove entry\nServer: r refresh, D detach, s router  R restart, i probe, x stop, l/u load/unload, a agent, A current terminal, g logs\nG guided setup (any view). Settings: Up/Down select, Enter edit; T next theme; I icon mode; B backend manager, P project picker (also Server)\n?: toggle help\nEsc: close help or quit\nq / Ctrl+C: quit".into())
+        ("Help", "Tab / arrows / 1–5: navigate; 6: Agent when available; click tab or row, scroll to select\nCtrl+K: searchable command palette\nLibrary: r scan, x cancel, Up/Down select, Enter launch menu, j details (PgUp/PgDn scroll)\n/: search, s: sort, f: favorite, v: favorites only, p: inference profile, m: memory advisory, V: verify managed model, l: start single model, i: invalid files, h: hide model, t: quarantine\nDiscover: / search, Enter open, d queue, n next page\nDownloads: r resume, V audit SHA-256, F retry fresh (keeps partial), R run queue, x pause, t quarantine, T restore, z remove entry\nServer: r refresh, D detach, s router  R restart, i probe, x stop, l/u load/unload, a agent, A current terminal, g logs\nG guided setup (any view). Settings: Up/Down select, Enter edit; T next theme; I icon mode; B backend manager, P project picker (also Server)\n?: toggle help\nEsc: close help or quit\nq / Ctrl+C: quit".into())
     } else {
         (
             TABS[app.tab],
             match app.tab {
                 0 => "Library".into(),
+                crate::app::AGENT_TAB => agent_session(app),
                 1 => {
                     let d = &app.discovery;
                     let safe = |s: &str| {
@@ -762,4 +763,87 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
             },
         )
     }
+}
+
+fn agent_session(app: &App) -> String {
+    let Some(session) = app.agent_sessions.last() else {
+        return "No agent window is being tracked.".into();
+    };
+    let safe = super::safe;
+    let elapsed = session.started.elapsed().as_secs();
+    let project = session
+        .project
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let backend = std::path::Path::new(&session.backend)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let model = session.model_file.as_deref().unwrap_or(&session.model_id);
+    let mut lines = vec![
+        format!(
+            "{} · {}:{:02} elapsed · {} tracked window(s)",
+            safe(&session.agent),
+            elapsed / 60,
+            elapsed % 60,
+            app.agent_sessions.len()
+        ),
+        format!("Project  {}", safe(&project)),
+        format!(
+            "Launch model  {}",
+            if model.is_empty() {
+                "Unavailable".into()
+            } else {
+                safe(model)
+            }
+        ),
+        format!("Server model ID  {}", safe(&session.model_id)),
+        format!("Backend  {} · {}", safe(&backend), safe(&session.device)),
+    ];
+    let same_server = session.generation == Some(app.server.generation) && app.server.owns_server();
+    let active = same_server
+        .then_some(app.server.snapshot.as_ref())
+        .flatten();
+    if let Some(snapshot) = active {
+        if let Some(model) = snapshot
+            .models
+            .iter()
+            .find(|model| model.id == session.model_id)
+        {
+            let context = snapshot
+                .properties
+                .get(&model.id)
+                .and_then(|p| p.context)
+                .or_else(|| model.context_limit());
+            lines.push(format!(
+                "Model  {} · Context  {}",
+                safe(model.state()),
+                context.map_or_else(|| "unavailable".into(), |n| format!("{n} tokens"))
+            ));
+        }
+    }
+    lines.push(String::new());
+    lines.extend(super::resource_lines(app));
+    let throughput = app
+        .resources
+        .as_ref()
+        .filter(|sample| {
+            same_server
+                && sample.owned_pid == app.server.owned_pid()
+                && sample.observed.elapsed().as_secs() < 8
+        })
+        .and_then(|sample| sample.throughput.as_ref());
+    lines.push(throughput.map_or_else(
+        || "Server throughput  ·  Awaiting generation or metrics unavailable".into(),
+        |rate| {
+            format!(
+                "Server averages  ·  Prompt {:.1} tok/s  ·  Generation {:.1} tok/s",
+                rate.prompt, rate.generation
+            )
+        },
+    ));
+    lines.push(String::new());
+    lines.push("Subagents and coordination  ·  Events unavailable from this launcher".into());
+    lines.join("\n")
 }

@@ -127,6 +127,7 @@ impl Runtime {
                     || sample.owned_pid != self.app.server.owned_pid()
                 {
                     sample.server_rss = None;
+                    sample.throughput = None;
                     sample.owned_pid = None;
                 }
                 self.app.resources = Some(sample);
@@ -135,21 +136,35 @@ impl Runtime {
         if let Some(sample) = self.app.resources.as_mut() {
             if sample.owned_pid != self.app.server.owned_pid() {
                 sample.server_rss = None;
+                sample.throughput = None;
                 sample.owned_pid = None;
             }
         }
-        if self.app.tab == 3 && self.resource_job.is_none() && self.resource_due() {
+        if matches!(self.app.tab, 3 | crate::app::AGENT_TAB)
+            && self.resource_job.is_none()
+            && self.resource_due()
+        {
             self.resource_last = Some(std::time::Instant::now());
             self.resource_generation = self.app.server.generation;
             let pid = self.app.server.owned_pid();
-            self.resource_job = Job::start(move |_| Ok(crate::llama::telemetry::sample(pid))).ok();
+            let client = (self.app.tab == crate::app::AGENT_TAB
+                && pid.is_some()
+                && self.app.server.snapshot.as_ref().is_some_and(|s| !s.router))
+            .then(|| crate::llama::client::Client::from_config(&self.app.config).ok())
+            .flatten();
+            self.resource_job = Job::start(move |_| {
+                let mut sample = crate::llama::telemetry::sample(pid);
+                sample.throughput = client.and_then(|client| client.throughput().ok().flatten());
+                Ok(sample)
+            })
+            .ok();
         }
     }
 
     pub fn active(&self) -> bool {
         self.probe.is_some()
             || self.resource_job.is_some()
-            || (self.app.tab == 3 && self.resource_due())
+            || (matches!(self.app.tab, 3 | crate::app::AGENT_TAB) && self.resource_due())
             || self.hub_connection.is_some()
             || self.folder_picker.is_some()
             || self.scan.is_some()
@@ -888,6 +903,40 @@ impl Runtime {
         self.app.notice = "Saved model preference; generation changes require relaunch".into();
         Ok(())
     }
+    pub fn observe_agent_window(&mut self, pid: u32, plan: &crate::agents::LaunchPlan) {
+        let server = &self.app.server;
+        let model_id = server
+            .selected()
+            .map(|model| model.id.clone())
+            .unwrap_or_default();
+        let model_file = self
+            .app
+            .candidates
+            .iter()
+            .find(|group| {
+                server.is_single_model(group)
+                    || server
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.router)
+                        && crate::llama::router::id(group) == model_id
+            })
+            .and_then(|group| group.files.first())
+            .and_then(|file| file.path.file_name())
+            .map(|name| name.to_string_lossy().into_owned());
+        self.app.agent_sessions.push(crate::app::AgentSession {
+            pid,
+            agent: self.app.config.default_agent.clone(),
+            project: plan.cwd.clone(),
+            model_id,
+            model_file,
+            backend: self.app.config.server_binary.clone(),
+            device: self.app.config.device.clone(),
+            generation: server.owns_server().then_some(server.generation),
+            started: std::time::Instant::now(),
+        });
+    }
+
     pub fn agent_scope(&self) -> Option<AgentScope> {
         let s = &self.app.server;
         if !s.owns_server() {
@@ -2110,7 +2159,7 @@ impl Runtime {
             KeyCode::Char('?') => Some(Action::ToggleHelp),
             KeyCode::Tab | KeyCode::Right => Some(Action::Next),
             KeyCode::BackTab | KeyCode::Left => Some(Action::Previous),
-            KeyCode::Char(c @ '1'..='5') => Some(Action::Select(c as usize - '1' as usize)),
+            KeyCode::Char(c @ '1'..='6') => Some(Action::Select(c as usize - '1' as usize)),
             _ => None,
         };
         if let Some(action) = global {

@@ -6,7 +6,28 @@ use crate::{
     },
     settings::Field,
 };
-pub const TABS: [&str; 5] = ["Library", "Discover", "Downloads", "Server", "Settings"];
+pub const AGENT_TAB: usize = 5;
+pub const TABS: [&str; 6] = [
+    "Library",
+    "Discover",
+    "Downloads",
+    "Server",
+    "Settings",
+    "Agent",
+];
+
+#[derive(Debug)]
+pub struct AgentSession {
+    pub pid: u32,
+    pub agent: String,
+    pub project: std::path::PathBuf,
+    pub model_id: String,
+    pub model_file: Option<String>,
+    pub backend: String,
+    pub device: String,
+    pub generation: Option<u64>,
+    pub started: std::time::Instant,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Next,
@@ -106,6 +127,7 @@ pub struct App {
     pub launch_cursor: usize,
     pub launch_advanced: bool,
     pub context_input: Option<String>,
+    pub agent_sessions: Vec<AgentSession>,
     pub launching_agent: bool,
     pub launch_progress: Option<LaunchProgress>,
     pub probe_warning: Option<String>,
@@ -122,6 +144,17 @@ pub struct App {
     pub downloads: Option<crate::downloads::Controller>,
 }
 impl App {
+    pub fn tab_count(&self) -> usize {
+        AGENT_TAB + usize::from(!self.agent_sessions.is_empty())
+    }
+
+    pub fn close_agent_session(&mut self, pid: u32) {
+        self.agent_sessions.retain(|session| session.pid != pid);
+        if self.tab >= self.tab_count() {
+            self.tab = 3;
+        }
+    }
+
     pub fn launch_order(&self) -> &'static [usize] {
         if self.launch_advanced {
             &[0, 1, 2, 3, 4, 7, 9, 8, 5, 6]
@@ -156,10 +189,11 @@ impl App {
 
     pub fn dispatch(&mut self, action: Action) {
         let previous = self.tab;
+        let tab_count = self.tab_count();
         match action {
-            Action::Next if !self.help => self.tab = (self.tab + 1) % TABS.len(),
-            Action::Previous if !self.help => self.tab = (self.tab + TABS.len() - 1) % TABS.len(),
-            Action::Select(index) if !self.help && index < TABS.len() => self.tab = index,
+            Action::Next if !self.help => self.tab = (self.tab + 1) % tab_count,
+            Action::Previous if !self.help => self.tab = (self.tab + tab_count - 1) % tab_count,
+            Action::Select(index) if !self.help && index < tab_count => self.tab = index,
             Action::ToggleHelp => self.help = !self.help,
             Action::Escape if self.help => self.help = false,
             Action::Escape if self.show_invalid && self.tab == 0 => self.show_invalid = false,

@@ -205,6 +205,29 @@ impl Client {
     fn get(&self, path: &str) -> io::Result<serde_json::Value> {
         json(self.request("GET", path)?.call().map_err(http_error)?)
     }
+    pub(crate) fn throughput(&self) -> io::Result<Option<super::telemetry::Throughput>> {
+        const LIMIT: u64 = 64 * 1024;
+        if self.base.scheme() != "http"
+            || !matches!(
+                self.base.host_str(),
+                Some("127.0.0.1" | "localhost" | "[::1]")
+            )
+        {
+            return Ok(None);
+        }
+        let mut text = String::new();
+        self.request("GET", "metrics")?
+            .call()
+            .map_err(http_error)?
+            .into_reader()
+            .take(LIMIT + 1)
+            .read_to_string(&mut text)?;
+        if text.len() as u64 > LIMIT {
+            return Err(io::Error::other("Metrics response too large"));
+        }
+        Ok(super::telemetry::Throughput::parse(&text))
+    }
+
     pub fn snapshot(&self) -> io::Result<Snapshot> {
         self.get("health")?;
         // A failed or denied props request is not evidence of a single-model server.

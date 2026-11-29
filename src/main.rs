@@ -76,6 +76,7 @@ fn apply_effect(
                     .spawn()
             }) {
                 Ok(child) => {
+                    runtime.observe_agent_window(child.id(), &plan);
                     agent_windows.push((child, scope));
                     "Agent window process started; agent readiness not yet verified".into()
                 }
@@ -421,6 +422,7 @@ fn main() -> io::Result<()> {
             agent_windows.retain_mut(|(child, scope)| match child.try_wait() {
                 Ok(None) => true,
                 Ok(Some(status)) => {
+                    runtime.app.close_agent_session(child.id());
                     closed.push(scope.clone());
                     runtime.app.notice = if status.success() {
                         "Agent window closed".into()
@@ -430,6 +432,8 @@ fn main() -> io::Result<()> {
                     false
                 }
                 Err(e) => {
+                    runtime.app.close_agent_session(child.id());
+                    closed.push(scope.clone());
                     runtime.app.notice = format!("Agent window status: {e}");
                     false
                 }
@@ -695,7 +699,12 @@ fn main() -> io::Result<()> {
                                 }
                             } else if !runtime.modal() {
                                 last_click = None;
-                                if let Some(index) = ui::tab_at(area, mouse.column, mouse.row) {
+                                if let Some(index) = ui::tab_at(
+                                    area,
+                                    runtime.app.tab_count(),
+                                    mouse.column,
+                                    mouse.row,
+                                ) {
                                     runtime.blur_search();
                                     runtime.app.dispatch(Action::Select(index));
                                     if index == 1 {
