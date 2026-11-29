@@ -1356,7 +1356,11 @@ impl Controller {
                 }
             } else if has(State::Purging) {
                 "Purge pending"
-            } else if g.indices.iter().all(|&i| self.queue.items[i].state == State::Purged) {
+            } else if g
+                .indices
+                .iter()
+                .all(|&i| self.queue.items[i].state == State::Purged)
+            {
                 "Purged"
             } else if g
                 .indices
@@ -1492,11 +1496,15 @@ impl Controller {
                 "Missing shards; select the complete variant in Discover",
             ));
         }
-        if g.indices
-            .iter()
-            .any(|&i| matches!(self.queue.items[i].state, State::Quarantined | State::Purging))
-        {
-            return Err(io::Error::other("Restore quarantined model or finish pending purge first"));
+        if g.indices.iter().any(|&i| {
+            matches!(
+                self.queue.items[i].state,
+                State::Quarantined | State::Purging
+            )
+        }) {
+            return Err(io::Error::other(
+                "Restore quarantined model or finish pending purge first",
+            ));
         }
         if fresh
             && !g
@@ -2132,7 +2140,10 @@ impl Controller {
             .get(index)
             .ok_or_else(|| io::Error::other("Select a queued file"))?
             .clone();
-        if matches!(item.state, State::Complete | State::Quarantined | State::Purging) {
+        if matches!(
+            item.state,
+            State::Complete | State::Quarantined | State::Purging
+        ) {
             return Err(io::Error::other(
                 "File is complete or quarantined; restore it instead",
             ));
@@ -2335,7 +2346,8 @@ impl Controller {
     /// Do not fall back to a hidden raw queue cursor when the UI shows a different bundle.
     pub fn select_visible_mutation(&mut self) -> io::Result<()> {
         let groups = self.bundles();
-        let selected = groups.get(self.bundle_cursor(&groups))
+        let selected = groups
+            .get(self.bundle_cursor(&groups))
             .ok_or_else(|| io::Error::other("Select a visible downloaded model"))?;
         self.cursor = selected.indices[0];
         Ok(())
@@ -2343,12 +2355,17 @@ impl Controller {
 
     pub fn purge_targets(&self) -> io::Result<Vec<usize>> {
         let indices = self.quarantine_targets()?;
-        if indices.is_empty() || indices.iter().any(|&i| {
-            let item = &self.queue.items[i];
-            !matches!(item.state, State::Quarantined | State::Purging)
-                || item.root_identity.is_none() || item.integrity_error.is_some()
-        }) {
-            return Err(io::Error::other("Only verified quarantined bundles with pinned roots can be purged"));
+        if indices.is_empty()
+            || indices.iter().any(|&i| {
+                let item = &self.queue.items[i];
+                !matches!(item.state, State::Quarantined | State::Purging)
+                    || item.root_identity.is_none()
+                    || item.integrity_error.is_some()
+            })
+        {
+            return Err(io::Error::other(
+                "Only verified quarantined bundles with pinned roots can be purged",
+            ));
         }
         Ok(indices)
     }
@@ -2367,11 +2384,16 @@ impl Controller {
             self.queue.items = old;
             return Err(error);
         }
-        let items = indices.iter().map(|&i| self.queue.items[i].clone()).collect();
+        let items = indices
+            .iter()
+            .map(|&i| self.queue.items[i].clone())
+            .collect();
         let endpoint = endpoint.to_owned();
         self.run_queue = false;
         self.resume_parts.clear();
-        self.mutation = Some(Job::start(move |cancel| quarantine::purge_items(items, &endpoint, &cancel))?);
+        self.mutation = Some(Job::start(move |cancel| {
+            quarantine::purge_items(items, &endpoint, &cancel)
+        })?);
         self.purge_indices = Some(indices);
         self.status = "Verifying quarantine before permanent deletion…".into();
         Ok(())
@@ -2487,7 +2509,9 @@ impl Controller {
                 }
                 if let Some(indices) = self.purge_indices.take() {
                     self.status = match result.and_then(|_| self.finish_purge(&indices)) {
-                        Ok(()) => "Quarantine paths removed; physical bytes freed not measured".into(),
+                        Ok(()) => {
+                            "Quarantine paths removed; physical bytes freed not measured".into()
+                        }
                         Err(e) => format!("Purge pending: {e}; explicitly retry D to finish"),
                     };
                     return;
