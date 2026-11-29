@@ -108,10 +108,7 @@ mod tests {
         for entry in HARNESSES {
             assert!(seen.insert(entry.id));
             assert!(!entry.id.is_empty());
-            assert!(entry
-                .id
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c == '-'));
+            assert!(entry.id.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
             assert_eq!(find(entry.id), Some(entry));
         }
         assert_eq!(DEFAULT_HARNESS_ID, "omp");
@@ -123,7 +120,14 @@ mod tests {
 
     #[test]
     fn new_harnesses_are_not_existing_adapters() {
-        for id in ["opencode", "hermes", "codex", "claude-code", "goose", "aider"] {
+        for id in [
+            "opencode",
+            "hermes",
+            "codex",
+            "claude-code",
+            "goose",
+            "aider",
+        ] {
             assert_eq!(find(id).unwrap().stage, IntegrationStage::Candidate);
         }
         assert_eq!(
