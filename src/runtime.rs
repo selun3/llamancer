@@ -1035,6 +1035,20 @@ impl Runtime {
                     self.save_context(&value, global)?;
                 }
             }
+            Kind::ClearHistory => {
+                if p.cursor > 0 {
+                    let state = match p.cursor {
+                        1 => Some(crate::downloads::State::Complete),
+                        2 => Some(crate::downloads::State::Failed),
+                        _ => None,
+                    };
+                    self.app
+                        .downloads
+                        .as_mut()
+                        .ok_or_else(|| io::Error::other("Queue unavailable"))?
+                        .clear_history(state)?;
+                }
+            }
             Kind::RetryFresh => {
                 if p.cursor == 1 {
                     self.app
@@ -2279,6 +2293,18 @@ impl Runtime {
                 "Stop managed inference before auditing models",
             ));
         }
+        if key == KeyCode::Char('c') {
+            if self.app.downloads.as_ref().is_some_and(|d| !d.busy()) {
+                self.open_picker(crate::ui::choices::Kind::ClearHistory);
+            }
+            return Ok(());
+        }
+        if key == KeyCode::Char('H') {
+            if let Some(d) = self.app.downloads.as_mut().filter(|d| !d.busy()) {
+                d.toggle_history();
+            }
+            return Ok(());
+        }
         if key == KeyCode::Char('F') {
             if self.app.downloads.as_ref().is_some_and(|d| !d.busy()) {
                 self.open_picker(crate::ui::choices::Kind::RetryFresh);
@@ -2292,6 +2318,9 @@ impl Runtime {
                 .downloads
                 .as_ref()
                 .ok_or_else(|| io::Error::other("Queue unavailable"))?;
+            if d.bundles().is_empty() {
+                return Err(io::Error::other("Select a visible downloaded model"));
+            }
             d.quarantine_targets()?;
             self.app.quarantine_confirmation = Some(key == KeyCode::Char('T'));
             return Ok(());
