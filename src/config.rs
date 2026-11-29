@@ -286,7 +286,8 @@ mod tests {
         let mut profile = crate::models::profile::Profile::default();
         profile.engine.context_size = Some(32768);
         profile.generation.temperature = Some(0.2);
-        c.profiles.insert("/models/favorite.gguf".into(), profile.clone());
+        c.profiles
+            .insert("/models/favorite.gguf".into(), profile.clone());
         c.project_preferences.insert(
             "/projects/demo".into(),
             ProjectPreference {
