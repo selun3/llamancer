@@ -28,6 +28,7 @@ Llamancer 0.2.0 adds project-scoped inference profiles, the command palette, run
 | Downloads | Unified multipart model queue, automatic sequential resumable transfers, bounded retry, throughput and ETA, explicit per-bundle storage, free-space checks, pinned destination identity, file locking and integrity validation |
 | Server | External attach, managed session, headless router supervisor, router presets, load/unload, logs, Web UI and btop |
 | Settings | XDG TOML preferences, eight built-in/custom themes, optional Nerd Font icons, model roots, agent, backend/device, workspace root and active project |
+| Agent | Appears while Llamancer tracks an independent Kitty agent window. Shows the latest window's launch model, agent, project, hardware readings and throughput from compatible managed single-model servers. |
 
 ## Screenshots
 

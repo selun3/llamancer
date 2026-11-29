@@ -15,11 +15,40 @@ pub struct GpuMemory {
 
 #[derive(Debug)]
 pub struct Sample {
+    pub throughput: Option<Throughput>,
     pub observed: Instant,
     pub ram: Option<Memory>,
     pub server_rss: Option<u64>,
     pub owned_pid: Option<u32>,
     pub gpus: Vec<GpuMemory>,
+}
+
+#[derive(Debug)]
+pub struct Throughput {
+    pub prompt: f64,
+    pub generation: f64,
+}
+
+impl Throughput {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let gauge = |name| {
+            text.lines().find_map(|line| {
+                let mut fields = line.split_whitespace();
+                if fields.next()? != name {
+                    return None;
+                }
+                fields
+                    .next()?
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite() && *n > 0.0)
+            })
+        };
+        Some(Self {
+            prompt: gauge("llamacpp:prompt_tokens_seconds")?,
+            generation: gauge("llamacpp:predicted_tokens_seconds")?,
+        })
+    }
 }
 
 fn bounded(path: &Path, limit: u64) -> Option<String> {
@@ -103,6 +132,7 @@ fn gpu_memory(root: &Path) -> Vec<GpuMemory> {
 
 pub fn sample(owned_pid: Option<u32>) -> Sample {
     Sample {
+        throughput: None,
         observed: Instant::now(),
         ram: bounded(Path::new("/proc/meminfo"), 65536)
             .as_deref()
@@ -123,6 +153,19 @@ pub fn sample(owned_pid: Option<u32>) -> Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn throughput_requires_reported_finite_positive_gauges() {
+        let prompt = "llamacpp:prompt_tokens_seconds 120";
+        let generation = "llamacpp:predicted_tokens_seconds";
+        let parsed = Throughput::parse(&format!("{prompt}\n{generation} 31.5")).unwrap();
+        assert_eq!(parsed.prompt, 120.0);
+        assert_eq!(parsed.generation, 31.5);
+        for value in ["0", "NaN", "inf", "-1"] {
+            assert!(Throughput::parse(&format!("{prompt}\n{generation} {value}")).is_none());
+        }
+        assert!(Throughput::parse(prompt).is_none());
+    }
 
     #[test]
     fn memory_uses_available_not_free_and_rejects_invalid_readings() {

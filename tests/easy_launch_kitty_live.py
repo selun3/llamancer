@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real two-Enter Library -> llama-server -> independent Kitty OMP window test."""
-import json, os, socket, subprocess as sp, tempfile, time, urllib.request, signal, sys, tomllib
+import json, os, socket, unicodedata, subprocess as sp, tempfile, time, urllib.request, signal, sys, tomllib
 from pathlib import Path
 binary,server,model=(Path(x).resolve(strict=True) for x in sys.argv[1:])
 gui=dict(os.environ)
@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory(prefix="llamancer-two-enter-") as tmp:
  def find_agent():return list(matches())
  try:
   wait(lambda:screen("Scan complete"),"model scan")
+  rc("resize-os-window","--width","135","--height","37","--unit","cells")
+  assert not screen("6 Agent")
   rc("send-key","enter");wait(lambda:screen("Launch model"),"launch menu")
   # Save a preferred global context and a model override from the launch menu.
   rc("send-key","down","down","down","down");rc("send-key","enter");rc("send-text","4096");rc("send-key","enter")
@@ -56,6 +58,23 @@ with tempfile.TemporaryDirectory(prefix="llamancer-two-enter-") as tmp:
   assert pids
   with urllib.request.urlopen(endpoint+"/health",timeout=3) as r:assert r.status==200
   wait(lambda:screen("Server"),"Llamancer still visible")
+  def agent_tab():
+   for row,line in enumerate(rc("get-text").splitlines(),1):
+    if "6 Agent" in line:
+     col=sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in line[:line.index("6 Agent")])+3
+     return col,row
+  col,row=wait(agent_tab,"agent tab shown for tracked window")
+  rc("send-text",fr"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m")
+  wait(lambda:screen("Launch model") and screen(model.name),"mouse opens agent tab for exact model")
+  wait(lambda:screen("Host RAM:"),"agent tab resource sample")
+  req=urllib.request.Request(endpoint+"/completion",data=json.dumps({"prompt":"Count: one, two,", "n_predict":12}).encode(),headers={"Content-Type":"application/json"})
+  with urllib.request.urlopen(req,timeout=20) as response:
+   assert json.load(response).get("content")
+  wait(lambda:screen("Server averages") and screen("tok/s"),"observed real backend throughput")
+  rc("send-text","4")
+  rc("send-text","6")
+  wait(lambda:screen("Subagents and coordination"),"keyboard opens agent tab")
+
   rc("send-text","1");wait(lambda:screen("Library"),"Llamancer responsive while OMP open")
   rc("send-text","4");wait(lambda:screen("Server"),"server tab")
   print("Actual OMP process with selected endpoint and isolated project, independent Kitty window, live Llamancer navigation passed",flush=True)
@@ -66,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix="llamancer-two-enter-") as tmp:
   def port_closed():
    with socket.socket() as s:s.settimeout(.5);return s.connect_ex(("127.0.0.1",port))!=0
   wait(port_closed,"agent exit releases owned server",25)
+  wait(lambda:not screen("6 Agent"),"agent tab hidden after tracked window exits")
   print("Closing OMP releases its managed inference before Llamancer exits",flush=True)
   # A model-only session is independent and must survive the agent window.
   rc("send-text","1");wait(lambda:screen("Library"),"library")

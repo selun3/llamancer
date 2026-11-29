@@ -132,3 +132,10 @@ example in GitHub issues; omit tokens, private paths and proprietary prompts.
 
 See the [README](../README.md), [backend guide](BACKENDS.md), and
 [model workflow design](MODEL-WORKFLOW.md) for implementation details.
+
+
+## Agent session
+
+Select **Agent** or press **6** while an independent Kitty agent window is open. The tab shows the latest tracked window and the number of tracked windows. It records the model and project at launch. The server's current model state and context appear when available. For compatible managed single-model backends, average prompt and generation rates appear once llama.cpp exposes measurements. These rates cover the server. Host RAM and AMD VRAM readings cover the machine.
+
+The tab disappears when the final tracked window closes. Foreground sessions use the current terminal. The tab reports whether subagent and coordination events are available from the launcher.

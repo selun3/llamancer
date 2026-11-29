@@ -151,12 +151,12 @@ fn regions(area: Rect) -> [Rect; 4] {
     .areas(area)
 }
 
-fn tab_regions(area: Rect) -> [Rect; 5] {
-    Layout::horizontal([Constraint::Ratio(1, 5); 5]).areas(regions(area)[1])
+fn tab_regions(area: Rect, count: usize) -> std::rc::Rc<[Rect]> {
+    Layout::horizontal(vec![Constraint::Ratio(1, count as u32); count]).split(regions(area)[1])
 }
 
-pub fn tab_at(area: Rect, column: u16, row: u16) -> Option<usize> {
-    tab_regions(area)
+pub fn tab_at(area: Rect, count: usize, column: u16, row: u16) -> Option<usize> {
+    tab_regions(area, count)
         .iter()
         .position(|r| column >= r.x && column < r.right() && row >= r.y && row < r.bottom())
 }
@@ -167,7 +167,7 @@ pub(super) fn viewport(cursor: usize, height: u16, reserved: u16) -> (usize, usi
     (cursor.saturating_sub(capacity.saturating_sub(1)), capacity)
 }
 fn content_regions(body: Rect, app: &App) -> (Rect, Option<Rect>) {
-    let ordinary = app.tab != 0
+    let ordinary = matches!(app.tab, 1..=4)
         && !app.help
         && app.edit.is_none()
         && app.profile_editor.is_none()
@@ -422,7 +422,11 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     let base = palette.base;
     frame.render_widget(Block::default().style(base), frame.area());
     chrome::header(frame, header, app, &palette);
-    for (index, rect) in tab_regions(frame.area()).into_iter().enumerate() {
+    for (index, rect) in tab_regions(frame.area(), app.tab_count())
+        .iter()
+        .copied()
+        .enumerate()
+    {
         chrome::tab(frame, rect, index, app, &palette);
     }
     let (body, aside) = content_regions(body, app);
@@ -586,6 +590,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
             1 => "F3 search  s sort  F filters  Enter open/download  ? help",
             2 => "Enter resume  x pause  c clear history  D purge quarantine  ? help",
             3 => "Enter agent  P project  g logs  ? help",
+            crate::app::AGENT_TAB => "4 Server  Tab navigate  ? help",
             _ => "↑↓ select  Enter edit  T theme  I icons  B backends  P project  G setup  ? help  q quit",
         }
     };
@@ -613,6 +618,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
             (false, 1) => "/ find  Enter open  d queue  ? help",
             (false, 2) => "r run  x pause  T restore  ? help",
             (false, 3) => "s start  x stop  a agent  B backends  ? help",
+            (false, crate::app::AGENT_TAB) => "4 Server  Tab navigate  ? help",
             _ => "↑↓ select  Enter edit  T theme  I icons  ? help",
         }
     } else {
@@ -780,9 +786,10 @@ mod tests {
     #[test]
     fn mouse_hit_testing() {
         let area = Rect::new(0, 0, 80, 24);
-        assert_eq!(tab_at(area, 1, 3), Some(0));
-        assert_eq!(tab_at(area, 79, 3), Some(4));
-        assert_eq!(tab_at(area, 10, 10), None);
+        assert_eq!(tab_at(area, 5, 1, 3), Some(0));
+        assert_eq!(tab_at(area, 5, 79, 3), Some(4));
+        assert_eq!(tab_at(area, 6, 79, 3), Some(5));
+        assert_eq!(tab_at(area, 5, 10, 10), None);
     }
     #[test]
     fn pointer_rows_match_rendered_viewports() {

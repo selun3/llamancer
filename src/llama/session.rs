@@ -276,6 +276,9 @@ impl Controller {
             } else {
                 None
             };
+            if preset.is_none() && help.split_whitespace().any(|flag| flag == "--metrics") {
+                args.push("--metrics".into());
+            }
             // Disable verbose request/prompt logging for managed inference where available.
             if help.contains("--log-verbosity") {
                 args.extend(["--log-verbosity".into(), "2".into()]);

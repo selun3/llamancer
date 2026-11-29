@@ -140,6 +140,7 @@ pub fn tab(frame: &mut Frame, area: Rect, index: usize, app: &App, p: &Palette) 
         Icon::Downloads,
         Icon::Server,
         Icon::Settings,
+        Icon::Agent,
     ];
     let selected = index == app.tab;
     let label = if area.width >= 16 {
@@ -155,7 +156,7 @@ pub fn tab(frame: &mut Frame, area: Rect, index: usize, app: &App, p: &Palette) 
             "{} {} {}",
             if selected { ">" } else { " " },
             index + 1,
-            ["Lib", "Find", "DL", "Srv", "Cfg"][index]
+            ["Lib", "Find", "DL", "Srv", "Cfg", "Agent"][index]
         )
     } else {
         format!("{}{}", if selected { ">" } else { " " }, index + 1)
