@@ -1007,7 +1007,11 @@ mod tests {
 }
 
 pub(crate) fn resource_lines(app: &crate::app::App) -> Vec<String> {
-    let Some(sample) = app.resources.as_ref().filter(|s| s.observed.elapsed().as_secs() < 8) else {
+    let Some(sample) = app
+        .resources
+        .as_ref()
+        .filter(|s| s.observed.elapsed().as_secs() < 8)
+    else {
         return vec!["Local host resources: awaiting sample".into()];
     };
     let gib = |bytes: u64| bytes as f64 / 1073741824.0;
@@ -1015,14 +1019,22 @@ pub(crate) fn resource_lines(app: &crate::app::App) -> Vec<String> {
         || "Host RAM: unavailable".into(),
         |m| format!("Host RAM: {:.1}/{:.1} GiB used", gib(m.used), gib(m.total)),
     )];
-    if let Some(rss) = sample.server_rss.filter(|_| sample.owned_pid == app.server.owned_pid()) {
+    if let Some(rss) = sample
+        .server_rss
+        .filter(|_| sample.owned_pid == app.server.owned_pid())
+    {
         lines.push(format!("Owned server RSS: {:.2} GiB", gib(rss)));
     }
     if sample.gpus.is_empty() {
         lines.push("AMD host VRAM: unavailable".into());
     }
     for gpu in &sample.gpus {
-        lines.push(format!("AMD {} VRAM: {:.1}/{:.1} GiB used (host)", gpu.card, gib(gpu.vram.used), gib(gpu.vram.total)));
+        lines.push(format!(
+            "AMD {} VRAM: {:.1}/{:.1} GiB used (host)",
+            gpu.card,
+            gib(gpu.vram.used),
+            gib(gpu.vram.total)
+        ));
     }
     lines
 }
