@@ -75,7 +75,8 @@ pub fn indexed_storage(groups: &[Group]) -> IndexedStorage {
             Class::Runnable
         };
         for file in &group.files {
-            files.entry(file.path.as_path())
+            files
+                .entry(file.path.as_path())
                 .and_modify(|(bytes, previous)| {
                     if *bytes != file.bytes || *previous != class {
                         *previous = Class::Conflicting;
@@ -238,7 +239,8 @@ mod tests {
             bytes: 50,
             version: 3,
             metadata: Default::default(),
-        }]).remove(0);
+        }])
+        .remove(0);
         let summary = indexed_storage(&[complete.clone(), duplicate, aux.clone()]);
         assert_eq!(summary.files, 3);
         assert_eq!(summary.runnable_bytes, 200);
