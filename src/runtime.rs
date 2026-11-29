@@ -1125,14 +1125,26 @@ impl Runtime {
             .candidates
             .iter()
             .find(|g| models::library::identity(g) == saved.model && g.runnable())
-            .ok_or_else(|| io::Error::other("Saved model unavailable; scan Library or choose another model"))?;
-        if self.app.downloads.as_ref().is_some_and(|d| d.integrity_problem(group)) {
-            return Err(io::Error::other("Saved model failed integrity audit; verify it first"));
+            .ok_or_else(|| {
+                io::Error::other("Saved model unavailable; scan Library or choose another model")
+            })?;
+        if self
+            .app
+            .downloads
+            .as_ref()
+            .is_some_and(|d| d.integrity_problem(group))
+        {
+            return Err(io::Error::other(
+                "Saved model failed integrity audit; verify it first",
+            ));
         }
         let profile_changed = self.app.config.effective_profile(group) != saved.profile;
         let backend_changed = self.app.config.server_binary != saved.backend
             || self.app.config.device != saved.device;
-        let agent_changed = saved.harness.as_ref().is_some_and(|h| h != &self.app.config.default_agent);
+        let agent_changed = saved
+            .harness
+            .as_ref()
+            .is_some_and(|h| h != &self.app.config.default_agent);
         let mut next = self.app.config.clone();
         next.project_dir = Some(project);
         self.persist(next)?;
@@ -1150,7 +1162,8 @@ impl Runtime {
             "Saved model selected; current backend/agent/profile differ. Review before launching."
         } else {
             "Saved model selected; review and confirm launch."
-        }.into();
+        }
+        .into();
         Ok(())
     }
 
@@ -1690,26 +1703,43 @@ impl Runtime {
                         (self.app.project_cursor + 1).min(projects.len().saturating_sub(1))
                 }
                 KeyCode::Char('r') => {
-                    let root = self.app.config.workspace_root.as_ref()
+                    let root = self
+                        .app
+                        .config
+                        .workspace_root
+                        .as_ref()
                         .ok_or_else(|| io::Error::other("Set workspace root first"))?;
-                    let candidate = projects.get(self.app.project_cursor)
+                    let candidate = projects
+                        .get(self.app.project_cursor)
                         .ok_or_else(|| io::Error::other("No project selected"))?;
                     let project = crate::workspace::select(root, candidate)?;
                     self.recall_project_model(project)?;
                 }
                 KeyCode::Char('F') => {
-                    let root = self.app.config.workspace_root.as_ref()
+                    let root = self
+                        .app
+                        .config
+                        .workspace_root
+                        .as_ref()
                         .ok_or_else(|| io::Error::other("Set workspace root first"))?;
-                    let candidate = projects.get(self.app.project_cursor)
+                    let candidate = projects
+                        .get(self.app.project_cursor)
                         .ok_or_else(|| io::Error::other("No project selected"))?;
                     let project = crate::workspace::select(root, candidate)?;
-                    if self.pending_project.as_ref().is_some_and(|pending| pending.project == project) {
-                        return Err(io::Error::other("Wait for the pending model launch before forgetting its record"));
+                    if self
+                        .pending_project
+                        .as_ref()
+                        .is_some_and(|pending| pending.project == project)
+                    {
+                        return Err(io::Error::other(
+                            "Wait for the pending model launch before forgetting its record",
+                        ));
                     }
                     let mut next = self.app.config.clone();
                     next.project_preferences.remove(&project);
                     self.persist(next)?;
-                    self.app.notice = "Saved project record forgotten; models and files unchanged".into();
+                    self.app.notice =
+                        "Saved project record forgotten; models and files unchanged".into();
                 }
                 KeyCode::Enter => {
                     let root = self
