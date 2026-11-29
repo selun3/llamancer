@@ -147,6 +147,17 @@ impl Config {
         self.project_preferences.get(project)
     }
 
+    /// Conservatively protect explicit projector dependencies, even if a file
+    /// is currently absent from its original path (quarantined).
+    pub fn uses_projector(&self, paths: &[PathBuf]) -> bool {
+        self.profiles.values().chain(self.project_preferences.values().map(|p| &p.profile))
+            .filter_map(|profile| profile.engine.projector.as_deref())
+            .map(Path::new)
+            .any(|reference| paths.iter().any(|path| {
+                path == reference || path.file_name().is_some_and(|name| Some(name) == reference.file_name())
+            }))
+    }
+
     pub fn effective_profile(
         &self,
         g: &crate::models::group::Group,
@@ -306,6 +317,23 @@ mod tests {
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
     }
+    #[test]
+    fn projector_dependencies_include_saved_project_profiles() {
+        let mut c = Config::default();
+        let mut profile = crate::models::profile::Profile::default();
+        profile.engine.projector = Some("/models/mmproj.gguf".into());
+        c.profiles.insert("/models/model.gguf".into(), profile.clone());
+        assert!(c.uses_projector(&["/models/mmproj.gguf".into()]));
+        assert!(c.uses_projector(&["/alias/mmproj.gguf".into()]));
+        assert!(!c.uses_projector(&["/models/other.gguf".into()]));
+        c.profiles.clear();
+        c.project_preferences.insert("/projects/test".into(), ProjectPreference {
+            model: "/models/model.gguf".into(), backend: "llama-server".into(),
+            device: "auto".into(), harness: None, profile,
+        });
+        assert!(c.uses_projector(&["/models/mmproj.gguf".into()]));
+    }
+
     #[test]
     fn project_records_are_exact_and_independent() {
         let mut c = Config::default();
