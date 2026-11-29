@@ -272,11 +272,20 @@ pub fn test_connection() -> io::Result<ConnectionStatus> {
     Ok(match result {
         Ok(response) if response.status() == 200 => {
             let mut body = Vec::new();
-            if response.into_reader().take(65537).read_to_end(&mut body).is_ok()
+            if response
+                .into_reader()
+                .take(65537)
+                .read_to_end(&mut body)
+                .is_ok()
                 && body.len() <= 65536
                 && serde_json::from_slice::<serde_json::Value>(&body)
                     .ok()
-                    .and_then(|value| value.get("name").and_then(|v| v.as_str()).map(|v| !v.is_empty()))
+                    .and_then(|value| {
+                        value
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .map(|v| !v.is_empty())
+                    })
                     == Some(true)
             {
                 ConnectionStatus::Authenticated
