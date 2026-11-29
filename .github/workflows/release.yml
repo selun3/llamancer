@@ -100,7 +100,7 @@ jobs:
               mv /out/"$(uname -m)"/*.rpm /out/
               package=(/out/*.rpm)
               test "$(rpm -qp --qf "%{ARCH}" "${package[0]}")" = "$(uname -m)"
-              dnf install -y "${package[0]}"
+              dnf --setopt=tsflags= install -y "${package[0]}"
               bash tests/native-package-smoke.sh "$VERSION"
               dnf remove -y llamancer
               test ! -e /usr/bin/llamancer
