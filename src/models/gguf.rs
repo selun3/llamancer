@@ -14,6 +14,11 @@ pub struct Metadata {
     pub elements: u64,
     pub payload_bounds_checked: bool,
     pub name: Option<String>,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub finetune: Option<String>,
+    pub repo_url: Option<String>,
+    pub tags: Vec<String>,
     pub architecture: Option<String>,
     pub file_type: Option<u64>,
     pub context: Option<u64>,
@@ -111,6 +116,21 @@ impl<R: Read + Seek> Reader<R> {
             .map(Some)
             .map_err(|_| invalid("Invalid GGUF UTF-8"))
     }
+    /// Optional display metadata must never make a valid model unusable merely
+    /// because a publisher supplied a long or non-UTF-8 description or tag.
+    fn optional_string(&mut self, limit: u64) -> io::Result<Option<String>> {
+        let n = self.u64()?;
+        if n > limit {
+            self.skip(n)?;
+            return Ok(None);
+        }
+        self.bound(n)?;
+        let mut bytes = vec![0; n as usize];
+        self.inner.read_exact(&mut bytes)?;
+        self.pos += n;
+        Ok(String::from_utf8(bytes).ok().filter(|s| !s.trim().is_empty()))
+    }
+
     fn number(&mut self, t: u32) -> io::Result<Option<u64>> {
         match t {
             0 => Ok(Some(self.read::<1>()?[0] as u64)),
@@ -269,8 +289,20 @@ pub fn read(path: &Path, cancel: &AtomicBool) -> io::Result<Metadata> {
                     key.as_str(),
                     "general.name" | "general.architecture" | "tokenizer.ggml.model"
                 );
-                let value = r.string(keep)?;
+                let display = matches!(
+                    key.as_str(),
+                    "general.author" | "general.description" | "general.finetune" | "general.repo_url"
+                );
+                let value = if display {
+                    r.optional_string(4096)?
+                } else {
+                    r.string(keep)?
+                };
                 match key.as_str() {
+                    "general.author" => m.author = value,
+                    "general.description" => m.description = value,
+                    "general.finetune" => m.finetune = value,
+                    "general.repo_url" => m.repo_url = value,
                     "general.name" => m.name = value,
                     "general.architecture" => m.architecture = value,
                     "tokenizer.ggml.model" => m.tokenizer = value,
@@ -287,9 +319,17 @@ pub fn read(path: &Path, cancel: &AtomicBool) -> io::Result<Metadata> {
                     m.vocabulary = Some(n);
                 }
                 if kind == 8 {
-                    for _ in 0..n {
+                    for i in 0..n {
                         cancelled(cancel)?;
-                        r.string(false)?;
+                        if key == "general.tags" && i < 64 {
+                            if let Some(tag) = r.optional_string(256)? {
+                                if m.tags.len() < 64 {
+                                    m.tags.push(tag);
+                                }
+                            }
+                        } else {
+                            r.string(false)?;
+                        }
                     }
                 } else {
                     let width = match kind {
@@ -460,6 +500,43 @@ mod tests {
         assert_eq!(m.sampling.top_p, None);
         assert_eq!(m.sampling.min_p, None);
     }
+    #[test]
+    fn reads_optional_publisher_metadata_without_rejecting_large_description() {
+        let mut b = b"GGUF".to_vec();
+        b.extend(3u32.to_le_bytes());
+        b.extend(0u64.to_le_bytes());
+        b.extend(5u64.to_le_bytes());
+        for (key, value) in [
+            ("general.author", "Fixture author"),
+            ("general.finetune", "Abliterated"),
+            ("general.repo_url", "https://huggingface.co/fixture/model"),
+        ] {
+            string(&mut b, key);
+            b.extend(8u32.to_le_bytes());
+            string(&mut b, value);
+        }
+        string(&mut b, "general.description");
+        b.extend(8u32.to_le_bytes());
+        string(&mut b, &"x".repeat(5000));
+        string(&mut b, "general.tags");
+        b.extend(9u32.to_le_bytes());
+        b.extend(8u32.to_le_bytes());
+        b.extend(2u64.to_le_bytes());
+        string(&mut b, "uncensored");
+        string(&mut b, "coding");
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(&b).unwrap();
+        let m = read(f.path(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(m.author.as_deref(), Some("Fixture author"));
+        assert_eq!(m.finetune.as_deref(), Some("Abliterated"));
+        assert_eq!(m.description, None);
+        assert_eq!(
+            m.repo_url.as_deref(),
+            Some("https://huggingface.co/fixture/model")
+        );
+        assert_eq!(m.tags, vec!["uncensored", "coding"]);
+    }
+
     #[test]
     fn rejects_fifo_without_waiting_for_a_writer() {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
