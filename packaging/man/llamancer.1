@@ -1,0 +1,40 @@
+.TH LLAMANCER 1
+.SH NAME
+llamancer \- manage local GGUF models and llama.cpp inference
+.SH SYNOPSIS
+.B llamancer
+.RI [ command ]
+.SH DESCRIPTION
+With no command, start the terminal interface. Use guided setup (G) to
+choose a model directory and the Backend Manager (B) to select an
+available CPU, AMD ROCm or Vulkan backend.
+.SH COMMANDS
+.TP
+.B serve
+Supervise a local router using the saved settings.
+.TP
+.B doctor
+Check local setup without connecting to external services.
+.TP
+.B backend
+List, check, install or probe pinned backend builds. Run
+.B llamancer --help
+for the accepted arguments.
+.TP
+.B verify
+Audit saved managed model parts. Use
+.B --strict
+to require independent direct reads.
+.TP
+.B recover
+Verify completed staging files and publish them in the managed model directory.
+.TP
+.B --help
+Display the command summary.
+.TP
+.B --version
+Display the executable version.
+.SH FILES
+Configuration and local state use the XDG base directories.
+Packaged user documentation is installed under
+.IR /usr/share/doc/llamancer .
