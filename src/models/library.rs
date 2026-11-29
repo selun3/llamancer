@@ -16,6 +16,14 @@ impl Activity {
     pub fn latest(self) -> Option<u64> {
         self.last_ready.max(self.last_download)
     }
+
+    /// Update only the download observation; never change the last ready time.
+    pub fn with_download(self, completed_at: Option<u64>) -> Self {
+        Self {
+            last_download: completed_at,
+            ..self
+        }
+    }
 }
 pub fn now() -> Option<u64> {
     std::time::SystemTime::now()
@@ -277,6 +285,19 @@ mod tests {
             vec![1, 0, 2, 3]
         );
         assert_eq!(Sort::SizeDescending.next(), Sort::Recent);
+    }
+
+    #[test]
+    fn download_observation_preserves_ready_and_clears_stale_origin() {
+        let activity = Activity {
+            last_ready: Some(20),
+            last_download: Some(10),
+        };
+        let newer = activity.with_download(Some(30));
+        assert_eq!(newer.latest(), Some(30));
+        assert_eq!(newer.last_ready, Some(20));
+        assert_eq!(newer.with_download(None).latest(), Some(20));
+        assert_eq!(Activity::default().with_download(None).latest(), None);
     }
 
     #[test]
