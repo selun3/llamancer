@@ -381,8 +381,14 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                 "{}\n\n{}▏\n\n{}\n\nEnter: save   Esc: cancel",
                 field.label(),
                 if *field == crate::settings::Field::HuggingFaceToken {
-                    if draft == "none" { "Remove saved Llamancer token".into() } else { "•".repeat(draft.chars().count().min(48)) }
-                } else { super::safe(draft) },
+                    if draft == "none" {
+                        "Remove saved Llamancer token".into()
+                    } else {
+                        "•".repeat(draft.chars().count().min(48))
+                    }
+                } else {
+                    super::safe(draft)
+                },
                 if *field == crate::settings::Field::AddRoot {
                     format!(
                         "{} Suggested: {}",
