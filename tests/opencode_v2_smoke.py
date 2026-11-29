@@ -35,7 +35,7 @@ def main():
         version = subprocess.check_output([str(cli), "--version"], cwd=project,
                                           env=env, text=True, timeout=15).strip()
         if version != "2.2.6":
-            raise SystemExit("Unexpected OpenCode binary version")
+            raise SystemExit(f"Unexpected OpenCode binary version: {version[:160]!r}; expected 2.2.6")
         with Server(("127.0.0.1", 0), Fixture) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
