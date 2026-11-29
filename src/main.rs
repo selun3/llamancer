@@ -1,7 +1,7 @@
 use crossterm::{
     event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton,
-        MouseEventKind,
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyEventKind, MouseButton, MouseEventKind,
     },
     execute,
     terminal::{self, EnterAlternateScreen},
@@ -414,6 +414,7 @@ fn main() -> io::Result<()> {
         let mut agent_windows: Vec<(std::process::Child, Option<llamancer::runtime::AgentScope>)> =
             Vec::new();
         let mut last_click: Option<(usize, usize, u16, u16, Instant)> = None;
+        let mut credential_paste = false;
         while !runtime.app.quit && !stop.load(Ordering::Acquire) {
             runtime.tick();
             let mut closed = Vec::new();
@@ -454,6 +455,17 @@ fn main() -> io::Result<()> {
                     &runtime.theme,
                 );
             }
+            let wants_paste = runtime.app.edit.as_ref().is_some_and(|(field, _)| {
+                *field == llamancer::settings::Field::HuggingFaceToken
+            });
+            if wants_paste != credential_paste {
+                if wants_paste {
+                    execute!(io::stdout(), EnableBracketedPaste)?;
+                } else {
+                    execute!(io::stdout(), DisableBracketedPaste)?;
+                }
+                credential_paste = wants_paste;
+            }
             terminal.draw(|frame| ui::draw_themed(frame, &runtime.app, &runtime.theme))?;
             // When idle, wait in bounded polls without repainting repeatedly.
             // SIGTERM can now wake an otherwise idle TUI.
@@ -475,6 +487,20 @@ fn main() -> io::Result<()> {
                 continue;
             }
             match event::read()? {
+                Event::Paste(value) if credential_paste => {
+                    if let Some((_, draft)) = runtime.app.edit.as_mut() {
+                        let value = value.trim();
+                        if !value.is_empty()
+                            && value.len() <= 4096
+                            && value.bytes().all(|b| b.is_ascii_graphic())
+                            && value != "none"
+                        {
+                            *draft = value.to_owned();
+                        } else {
+                            runtime.app.notice = "Paste one valid token; existing draft retained".into();
+                        }
+                    }
+                }
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     last_click = None;
                     let effect = runtime.handle_key(key);
@@ -698,7 +724,7 @@ fn main() -> io::Result<()> {
     // Stop owned inference before attempting terminal restoration; never
     // invoke restore(), which logs errors to the possibly disconnected tty.
     let shutdown = runtime.shutdown();
-    let mouse_result = execute!(io::stdout(), DisableMouseCapture);
+    let mouse_result = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     let restored = ratatui::try_restore();
     result.and(shutdown).and(mouse_result).and(restored)
 }
