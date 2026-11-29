@@ -107,8 +107,7 @@ pub fn variant_markers(group: &Group) -> Vec<&'static str> {
             .any(|parts| {
                 parts.iter().enumerate().any(|(i, part)| {
                     aliases.contains(&part.as_str())
-                        && (i == 0
-                            || !matches!(parts[i - 1].as_str(), "not" | "non" | "de" | "no"))
+                        && (i == 0 || !matches!(parts[i - 1].as_str(), "not" | "non" | "de" | "no"))
                 })
             })
             .then_some(label)
@@ -197,7 +196,13 @@ mod tests {
             vec!["Abliterated", "Distilled", "Imatrix"]
         );
         assert_eq!(
-            visible(&[group], "fixturepublisher coding", &BTreeSet::new(), false, Sort::Name),
+            visible(
+                &[group],
+                "fixturepublisher coding",
+                &BTreeSet::new(),
+                false,
+                Sort::Name
+            ),
             vec![0]
         );
         assert!(variant_markers(&sample("plain", 100, 15)).is_empty());
