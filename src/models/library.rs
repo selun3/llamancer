@@ -77,6 +77,45 @@ pub fn identity(group: &Group) -> PathBuf {
         path.clone()
     }
 }
+/// Explicit filename / embedded metadata markers, not a claim about behavior.
+/// Absence of a marker never means a model is the original variant.
+pub fn variant_markers(group: &Group) -> Vec<&'static str> {
+    let m = &group.files[0].metadata;
+    let values = std::iter::once(group.name.as_str())
+        .chain(m.name.as_deref())
+        .chain(m.finetune.as_deref())
+        .chain(m.tags.iter().map(String::as_str));
+    let tokens: Vec<Vec<String>> = values
+        .map(|value| {
+            value
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|part| !part.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect()
+        })
+        .collect();
+    [
+        ("Abliterated", &["abliterated", "abliterate"][..]),
+        ("Uncensored", &["uncensored"][..]),
+        ("Distilled", &["distill", "distilled"][..]),
+        ("Imatrix", &["imatrix"][..]),
+    ]
+    .into_iter()
+    .filter_map(|(label, aliases)| {
+        tokens
+            .iter()
+            .any(|parts| {
+                parts.iter().enumerate().any(|(i, part)| {
+                    aliases.contains(&part.as_str())
+                        && (i == 0
+                            || !matches!(parts[i - 1].as_str(), "not" | "non" | "de" | "no"))
+                })
+            })
+            .then_some(label)
+    })
+    .collect()
+}
+
 pub fn visible(
     groups: &[Group],
     query: &str,
@@ -92,14 +131,22 @@ pub fn visible(
             if only_favorites && !favorites.contains(&identity(g)) {
                 return None;
             }
+            if tokens.is_empty() {
+                return Some(i);
+            }
             let m = &g.files[0].metadata;
             let haystack = format!(
-                "{} {} {} {} {}",
+                "{} {} {} {} {} {} {} {} {} {}",
                 g.name,
                 m.name.as_deref().unwrap_or(""),
                 m.architecture.as_deref().unwrap_or(""),
                 quantization(m.file_type),
-                g.files[0].path.display()
+                g.files[0].path.display(),
+                m.author.as_deref().unwrap_or(""),
+                m.description.as_deref().unwrap_or(""),
+                m.finetune.as_deref().unwrap_or(""),
+                m.repo_url.as_deref().unwrap_or(""),
+                m.tags.join(" ")
             )
             .to_lowercase();
             tokens.iter().all(|t| haystack.contains(t)).then_some(i)
@@ -138,6 +185,26 @@ mod tests {
             projector: false,
         }
     }
+    #[test]
+    fn explicit_variant_markers_and_metadata_search() {
+        let mut group = sample("Qwen-Flash-Next-abliterated", 100, 15);
+        let m = &mut group.files[0].metadata;
+        m.author = Some("FixturePublisher".into());
+        m.description = Some("A coding model".into());
+        m.tags = vec!["imatrix".into(), "distilled".into()];
+        assert_eq!(
+            variant_markers(&group),
+            vec!["Abliterated", "Distilled", "Imatrix"]
+        );
+        assert_eq!(
+            visible(&[group], "fixturepublisher coding", &BTreeSet::new(), false, Sort::Name),
+            vec![0]
+        );
+        assert!(variant_markers(&sample("plain", 100, 15)).is_empty());
+        assert!(variant_markers(&sample("not-abliterated", 100, 15)).is_empty());
+        assert!(variant_markers(&sample("deabliterated", 100, 15)).is_empty());
+    }
+
     #[test]
     fn filters_and_sorts() {
         let groups = vec![sample("Z", 100, 15), sample("A", 200, 7)];
