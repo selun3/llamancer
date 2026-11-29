@@ -324,13 +324,19 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
         ("Backend Manager", lines.join("\n"))
     } else if let Some(restore) = app.quarantine_confirmation {
         let mut lines = vec![
-            if restore {
+            if app.purge_confirmation {
+                "Permanently delete ALL selected quarantined shards?"
+            } else if restore {
                 "Restore all selected managed shards?"
             } else {
                 "Remove model from Library by moving it into quarantine?"
             }
             .into(),
-            "Stop external inference first. Reversible rename only; no disk space freed.".into(),
+            if app.purge_confirmation {
+                "Irreversible. Only verified quarantine paths; physical bytes freed are not measured.".into()
+            } else {
+                "Stop external inference first. Reversible rename only; no disk space freed.".into()
+            },
             "y confirm | n/Esc cancel".into(),
         ];
         if let Some(d) = &app.downloads {
@@ -339,7 +345,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                     sum.saturating_add(d.queue.items[index].file.size)
                 });
                 lines.push(format!(
-                    "{} shards · {:.2} GiB retained",
+                    "{} shards · {:.2} GiB logical size",
                     indices.len(),
                     bytes as f64 / 1073741824.0
                 ));
@@ -350,11 +356,26 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                         .join(&item.file.repo)
                         .join(&item.file.revision)
                         .join(&item.file.name);
+                    let path = if app.purge_confirmation {
+                        path.with_file_name(format!(
+                            "{}.llamancer-quarantine",
+                            item.file.name.rsplit('/').next().unwrap_or_default()
+                        ))
+                    } else {
+                        path
+                    };
                     lines.push(super::safe(&path.to_string_lossy()));
                 }
             }
         }
-        ("Confirm model movement", lines.join("\n"))
+        (
+            if app.purge_confirmation {
+                "Confirm PERMANENT deletion"
+            } else {
+                "Confirm model movement"
+            },
+            lines.join("\n"),
+        )
     } else if let Some(editor) = &app.profile_editor {
         let selected = editor.selected();
         let filename = editor
