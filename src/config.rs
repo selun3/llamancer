@@ -28,6 +28,7 @@ pub struct Config {
     pub project_dir: Option<PathBuf>,
     pub workspace_root: Option<PathBuf>,
     pub favorites: BTreeSet<PathBuf>,
+    pub model_activity: BTreeMap<PathBuf, crate::models::library::Activity>,
     pub benchmarks: Vec<crate::benchmark::Record>,
     pub default_context: Option<u32>,
     pub profiles: BTreeMap<PathBuf, crate::models::profile::Profile>,
@@ -55,6 +56,7 @@ impl Default for Config {
             project_dir: None,
             workspace_root: None,
             favorites: BTreeSet::new(),
+            model_activity: BTreeMap::new(),
             benchmarks: Vec::new(),
             default_context: None,
             profiles: BTreeMap::new(),
@@ -241,6 +243,13 @@ mod tests {
         let mut c = Config::load(&path).unwrap();
         c.model_roots.push("/models".into());
         c.favorites.insert("/models/favorite.gguf".into());
+        c.model_activity.insert(
+            "/models/favorite.gguf".into(),
+            crate::models::library::Activity {
+                last_ready: Some(1234),
+                last_download: Some(1200),
+            },
+        );
         let mut profile = crate::models::profile::Profile::default();
         profile.engine.context_size = Some(32768);
         profile.generation.temperature = Some(0.2);
