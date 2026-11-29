@@ -1,11 +1,11 @@
 # Screenshot gallery — model-first workflow
 
 These seven images are rasterized from real Kitty terminal cell captures of the
-v0.1.0 build on Andromeda (CachyOS, KDE Wayland). The Andromeda theme and optional Nerd Font
+v0.2.0 candidate on Andromeda (CachyOS, KDE Wayland). The Dracula theme and optional Nerd Font
 icons are enabled. Public GGUF fixtures, a public Hugging Face repository,
 temporary project folders and an isolated loopback inference session were used.
 No personal configuration, private project contents, or credentials are included.
-The version in the header is v0.1.0. The Server capture shows a real bounded CPU inference session with a public Qwen3-0.6B fixture.
+The Server capture shows a real CPU inference session with a public Qwen3-0.6B fixture.
 
 | Screen | Capture |
 | --- | --- |
@@ -20,7 +20,7 @@ The version in the header is v0.1.0. The Server capture shows a real bounded CPU
 Read the [user guide](USAGE.md).
 
 To reproduce, build the binary and run
-`python3 tests/capture_workflow.py target/release/llamancer /absolute/path/llama-server /path/to/public-gguf-fixtures /path/to/output`
+`LLAMANCER_CAPTURE_THEME=dracula python3 tests/capture_workflow.py target/release/llamancer /absolute/path/llama-server /path/to/public-gguf-fixtures /path/to/output`
 from a graphical Kitty session with Pillow, Fontconfig and a compatible Nerd Font.
 Set optional `LLAMANCER_CAPTURE_HYBRID` to a verified local Qwen3.5-0.8B GGUF
 to capture the hybrid auto-context session. The script uses temporary XDG

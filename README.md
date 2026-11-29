@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/selun3/llamancer/actions/workflows/ci.yml/badge.svg)](https://github.com/selun3/llamancer/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-bd93f9.svg)](LICENSE)
-[![Release: 0.1.0](https://img.shields.io/badge/release-0.1.0-bd93f9)](https://github.com/selun3/llamancer/releases/tag/v0.1.0)
+[![Latest release](https://img.shields.io/github/v/release/selun3/llamancer?color=bd93f9)](https://github.com/selun3/llamancer/releases/latest)
 
 **A lightweight Rust TUI for llama.cpp model and inference management.**
 **OMP-first. Not OMP-only.**
@@ -19,7 +19,7 @@ Llamancer brings local GGUF model discovery, inference preferences, server contr
 
 ## Status
 
-Llamancer 0.1.0 is the first stable Linux release. The supported GPU workflows are AMD ROCm and Vulkan. A CPU backend is available for diagnostics and CPU inference. See the [illustrated user guide](docs/USAGE.md) and [validation status](docs/STATUS.md) for tested hardware, models and limitations.
+Llamancer 0.2.0 adds project-scoped inference profiles, the command palette, runtime telemetry and verifiable backend rollback. OMP is the default coding agent. The supported GPU workflows are AMD ROCm and Vulkan. A CPU backend is available for diagnostics and CPU inference. See the [illustrated user guide](docs/USAGE.md) and [validation status](docs/STATUS.md) for tested hardware, models and limitations.
 
 | Workspace | Current functionality |
 | --- | --- |
@@ -31,7 +31,7 @@ Llamancer 0.1.0 is the first stable Linux release. The supported GPU workflows a
 
 ## Screenshots
 
-Real terminal captures of v0.1.0 on CachyOS with Kitty and KDE Wayland (Andromeda theme, optional Nerd Font icons). See the [illustrated user guide](docs/USAGE.md) for the full workflow.
+Real terminal captures of the v0.2.0 candidate on CachyOS with Kitty and KDE Wayland (default Dracula theme and optional Nerd Font icons). See the [illustrated user guide](docs/USAGE.md) for the full workflow.
 
 ![Library: indexed models and metadata](assets/screenshots/workflow-library.png)
 
@@ -50,7 +50,7 @@ Prebuilt archives need Linux and a compatible terminal. Source builds need Rust 
 ```sh
 git clone https://github.com/selun3/llamancer.git
 cd llamancer
-git checkout v0.1.0
+git checkout v0.2.0
 cargo run --locked --release
 ```
 
@@ -64,7 +64,7 @@ Keyless OMP launches use the documented LLAMA_CPP_BASE_URL runtime override; che
 
 ## Installation packages
 
-Release packages are available for Linux x86_64 and aarch64 on the [GitHub release page](https://github.com/selun3/llamancer/releases/tag/v0.1.0). Download the matching archive and its SHA-256 file, then run:
+See the [GitHub releases page](https://github.com/selun3/llamancer/releases) for published downloads. Download the matching archive and its SHA-256 file, then run:
 
 ```sh
 # Choose x86_64 or aarch64 to match uname -m
@@ -78,7 +78,15 @@ install -m755 "llamancer-linux-${arch}/llamancer" ~/.local/bin/llamancer
 
 Keep the extracted documentation and third-party notices. The release tag identifies the source revision. Add ~/.local/bin to PATH if necessary. Archives contain Llamancer, not model weights or GPU runtimes.
 
-For Arch/CachyOS, download the x86_64 package and SHA256SUMS from the release page, verify with `sha256sum -c SHA256SUMS --ignore-missing`, then install the matching non-debug package with `sudo pacman -U ./llamancer-git-VERSION-x86_64.pkg.tar.zst` (replace the placeholder with the actual filename). Alternatively build from the [VCS package recipe](packaging/arch/README.md). Not yet published to AUR or crates.io.
+For v0.2.0, verify each native package against its adjacent `.sha256` file before installing it.
+
+| Distribution | Architectures | Example install |
+| --- | --- | --- |
+| Arch Linux and CachyOS | x86_64 | `sudo pacman -U ./llamancer-0.2.0-1-x86_64.pkg.tar.zst` |
+| Debian 13 | amd64, arm64 | `sudo apt install ./llamancer_0.2.0-1_amd64.deb` |
+| Fedora 44 | x86_64, aarch64 | `sudo dnf install ./llamancer-0.2.0-1.fc44.x86_64.rpm` |
+
+The Arch source archive and its companion PKGBUILD can also be saved side by side and built with `makepkg`. The [VCS package recipe](packaging/arch/README.md) tracks the repository.
 
 Run `llamancer doctor`, then `llamancer` and press G for guided setup. On Linux distributions without compatible system libraries, build from source instead.
 
