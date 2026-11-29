@@ -6,6 +6,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Last explicitly requested local model observed ready for a project.
+/// This records launch preferences, not an agent conversation or credentials.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectPreference {
+    pub model: PathBuf,
+    pub backend: String,
+    pub device: String,
+    pub harness: Option<String>,
+    pub profile: crate::models::profile::Profile,
+}
+
+impl ProjectPreference {
+    fn validate(&self) -> io::Result<()> {
+        if !self.model.is_absolute() || self.backend.is_empty() {
+            return Err(io::Error::other("Invalid project model or backend"));
+        }
+        self.profile.validate()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -27,6 +47,7 @@ pub struct Config {
     pub custom_agent_args: Vec<String>,
     pub project_dir: Option<PathBuf>,
     pub workspace_root: Option<PathBuf>,
+    pub project_preferences: BTreeMap<PathBuf, ProjectPreference>,
     pub favorites: BTreeSet<PathBuf>,
     pub model_activity: BTreeMap<PathBuf, crate::models::library::Activity>,
     pub benchmarks: Vec<crate::benchmark::Record>,
@@ -55,6 +76,7 @@ impl Default for Config {
             custom_agent_args: Vec::new(),
             project_dir: None,
             workspace_root: None,
+            project_preferences: BTreeMap::new(),
             favorites: BTreeSet::new(),
             model_activity: BTreeMap::new(),
             benchmarks: Vec::new(),
@@ -132,6 +154,15 @@ impl Config {
         p.engine.context_size = p.engine.context_size.or(self.default_context);
         p.with_model_defaults(g, self.default_agent == "omp")
     }
+    fn validate_project_preferences(&self) -> io::Result<()> {
+        for (project, preference) in &self.project_preferences {
+            if !project.is_absolute() {
+                return Err(io::Error::other("Invalid project preference path"));
+            }
+            preference.validate()?;
+        }
+        Ok(())
+    }
     fn validate_context(&self) -> io::Result<()> {
         if self
             .default_context
@@ -177,6 +208,7 @@ impl Config {
             ));
         }
         config.validate_context()?;
+        config.validate_project_preferences()?;
         crate::llama::client::endpoint(&config.endpoint)?;
         for profile in config.profiles.values() {
             profile.validate()?;
@@ -188,6 +220,7 @@ impl Config {
     pub fn save(&self, path: &Path) -> io::Result<()> {
         use std::io::Write;
         self.validate_context()?;
+        self.validate_project_preferences()?;
         crate::benchmark::validate(&self.benchmarks)?;
         for profile in self.profiles.values() {
             profile.validate()?;
@@ -253,7 +286,18 @@ mod tests {
         let mut profile = crate::models::profile::Profile::default();
         profile.engine.context_size = Some(32768);
         profile.generation.temperature = Some(0.2);
-        c.profiles.insert("/models/favorite.gguf".into(), profile);
+        c.profiles
+            .insert("/models/favorite.gguf".into(), profile.clone());
+        c.project_preferences.insert(
+            "/projects/demo".into(),
+            ProjectPreference {
+                model: "/models/favorite.gguf".into(),
+                backend: "llama-server".into(),
+                device: "auto".into(),
+                harness: Some("omp".into()),
+                profile,
+            },
+        );
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
     }

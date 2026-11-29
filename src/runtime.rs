@@ -37,6 +37,13 @@ pub struct AgentScope {
     generation: u64,
     model: Option<String>,
 }
+struct PendingProjectPreference {
+    project: PathBuf,
+    preference: config::ProjectPreference,
+    generation: u64,
+    deadline: std::time::Instant,
+}
+
 pub struct Runtime {
     pub app: App,
     pub theme: Theme,
@@ -48,6 +55,7 @@ pub struct Runtime {
     ready_generation: Option<u64>,
     ready_models: std::collections::HashSet<PathBuf>,
     pending_agent: Option<(Option<String>, std::time::Instant, bool)>,
+    pending_project: Option<PendingProjectPreference>,
     probe: Option<Job<()>>,
     hub_connection: Option<Job<crate::huggingface::ConnectionStatus>>,
     probe_attempted: bool,
@@ -87,6 +95,7 @@ impl Runtime {
             ready_generation: None,
             ready_models: Default::default(),
             pending_agent: None,
+            pending_project: None,
             probe: None,
             hub_connection: None,
             probe_attempted: false,
@@ -176,6 +185,7 @@ impl Runtime {
 
         self.app.server.tick(&self.app.config);
         self.observe_ready_models();
+        self.observe_project_preference();
         self.release_finished();
         self.app.discovery.tick();
         if let Some(d) = self.app.downloads.as_mut() {
@@ -356,6 +366,48 @@ impl Runtime {
         }
         self.ready_models = retained;
         self.record_model_ready(&newly_ready);
+    }
+
+    fn observe_project_preference(&mut self) {
+        let Some(pending) = self.pending_project.take() else {
+            return;
+        };
+        let server = &self.app.server;
+        if server.generation != pending.generation
+            || !server.active()
+            || std::time::Instant::now() >= pending.deadline
+        {
+            return;
+        }
+        let ready = server.snapshot.as_ref().is_some_and(|snapshot| {
+            self.app
+                .candidates
+                .iter()
+                .find(|group| models::library::identity(group) == pending.preference.model)
+                .is_some_and(|group| {
+                    if snapshot.router {
+                        let id = crate::llama::router::id(group);
+                        snapshot
+                            .models
+                            .iter()
+                            .any(|model| model.id == id && model.state() == "loaded")
+                    } else {
+                        server.is_single_model(group) && !snapshot.models.is_empty()
+                    }
+                })
+        });
+        if server.busy() || !server.owns_server() || !ready {
+            self.pending_project = Some(pending);
+            return;
+        }
+        let mut next = self.app.config.clone();
+        next.project_preferences
+            .insert(pending.project, pending.preference);
+        if next != self.app.config {
+            if let Err(error) = self.persist(next) {
+                self.app.notice = format!("Project preferences not saved: {error}");
+            }
+        }
     }
 
     /// Only the explicit launch confirmation can arm this continuation.
@@ -588,6 +640,24 @@ impl Runtime {
                 )));
             }
         }
+        let preference = self
+            .app
+            .config
+            .project_dir
+            .as_ref()
+            .filter(|p| p.is_dir())
+            .map(|p| {
+                (
+                    p.clone(),
+                    config::ProjectPreference {
+                        model: identity.clone(),
+                        backend: self.app.config.server_binary.clone(),
+                        device: self.app.config.device.clone(),
+                        harness: agent.then(|| self.app.config.default_agent.clone()),
+                        profile: self.app.config.effective_profile(&group),
+                    },
+                )
+            });
         self.app.server.cancel_owned_refresh();
         let mut exclusive = false;
         let target = if self.app.server.owns_server()
@@ -649,6 +719,12 @@ impl Runtime {
         if !exclusive && self.ready_models.contains(&identity) {
             self.record_model_ready(&[identity]);
         }
+        self.pending_project = preference.map(|(project, preference)| PendingProjectPreference {
+            project,
+            preference,
+            generation: self.app.server.generation,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(120),
+        });
         self.app.tab = 3;
         let scope = AgentScope {
             generation: self.app.server.generation,
@@ -1323,6 +1399,7 @@ impl Runtime {
                 self.app.probe_warning = None;
                 self.app.launching_agent = false;
                 self.app.launch_progress = None;
+                self.pending_project = None;
                 self.app.notice =
                     "Automatic agent launch cancelled; inference remains available.".into();
             }
