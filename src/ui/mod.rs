@@ -5,6 +5,7 @@ pub mod controls;
 pub mod icons;
 mod launch;
 mod library;
+mod project_dialog;
 pub mod theme;
 mod views;
 use crate::app::App;
@@ -194,7 +195,8 @@ fn content_regions(body: Rect, app: &App) -> (Rect, Option<Rect>) {
     }
 }
 pub fn search_at(area: Rect, app: &App, column: u16, row: u16) -> bool {
-    if app.folder_browsing
+    if app.new_project.is_some()
+        || app.folder_browsing
         || app.launch_menu.is_some()
         || app.launching_agent
         || app.backend_open
@@ -261,7 +263,7 @@ pub fn launch_hit(
     launch::hit(body, app, x, y).map(|h| (h.index, h.key))
 }
 pub fn row_at(area: Rect, app: &App, column: u16, row: u16) -> Option<usize> {
-    if app.folder_browsing {
+    if app.folder_browsing || app.new_project.is_some() {
         return None;
     }
     let (body, _) = content_regions(regions(area)[2], app);
@@ -404,6 +406,19 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_themed(frame, app, &Theme::default());
 }
 
+pub fn new_project_header_hit(area: Rect, x: u16, y: u16) -> bool {
+    chrome::new_project_button(regions(area)[0])
+        .is_some_and(|button| button.contains(ratatui::layout::Position::new(x, y)))
+}
+
+pub fn new_project_dialog_hit(
+    area: Rect,
+    x: u16,
+    y: u16,
+) -> Option<crossterm::event::KeyCode> {
+    project_dialog::hit(area, x, y)
+}
+
 pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     let [header, _, body, footer] = regions(frame.area());
     let palette = Palette::new(theme, app.nerd_icons());
@@ -526,7 +541,10 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     }
     controls::draw(frame, app, &palette);
     choices::draw(frame, app, &palette);
-    let footer_text = if app.folder_browsing {
+    project_dialog::draw(frame, app, &palette);
+    let footer_text = if app.new_project.is_some() {
+        "Enter create  Esc cancel  Ctrl+U clear"
+    } else if app.folder_browsing {
         "Esc cancel folder selection"
     } else if app.picker.is_some() {
         "↑↓ select  Enter choose  Esc cancel"
@@ -568,6 +586,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
         }
     };
     let footer_text = if footer.width < 60
+        && app.new_project.is_none()
         && app.backend_confirmation.is_none()
         && app.projects.is_none()
         && app.download_destination.is_none()
