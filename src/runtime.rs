@@ -2064,14 +2064,19 @@ impl Runtime {
                     if self.app.discovery.busy()
                         || self.app.downloads.as_ref().is_some_and(|d| d.busy())
                     {
-                        return Err(io::Error::other("Wait for active Hub requests before changing credentials"));
+                        return Err(io::Error::other(
+                            "Wait for active Hub requests before changing credentials",
+                        ));
                     }
                     if input.trim() == "none" {
                         crate::huggingface::remove_managed_token(&self.root)?;
-                        self.app.notice = "Llamancer Hugging Face token removed; external credentials unchanged".into();
+                        self.app.notice =
+                            "Llamancer Hugging Face token removed; external credentials unchanged"
+                                .into();
                     } else {
                         crate::huggingface::save_managed_token(&self.root, input)?;
-                        self.app.notice = "Hugging Face token saved privately (not connection-tested)".into();
+                        self.app.notice =
+                            "Hugging Face token saved privately (not connection-tested)".into();
                     }
                     self.app.edit = None;
                     return Ok(());
