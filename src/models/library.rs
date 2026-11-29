@@ -1,10 +1,33 @@
 //! Library presentation, stable path identities and filtering.
 use super::group::Group;
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Activity {
+    pub last_ready: Option<u64>,
+    pub last_download: Option<u64>,
+}
+
+impl Activity {
+    pub fn latest(self) -> Option<u64> {
+        self.last_ready.max(self.last_download)
+    }
+}
+pub fn now() -> Option<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Sort {
     #[default]
+    Recent,
     Name,
     SizeAscending,
     SizeDescending,
@@ -12,13 +35,15 @@ pub enum Sort {
 impl Sort {
     pub fn next(self) -> Self {
         match self {
+            Self::Recent => Self::Name,
             Self::Name => Self::SizeAscending,
             Self::SizeAscending => Self::SizeDescending,
-            Self::SizeDescending => Self::Name,
+            Self::SizeDescending => Self::Recent,
         }
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Recent => "Recent activity",
             Self::Name => "Name",
             Self::SizeAscending => "Size ↑",
             Self::SizeDescending => "Size ↓",
@@ -121,6 +146,7 @@ pub fn visible(
     favorites: &BTreeSet<PathBuf>,
     only_favorites: bool,
     sort: Sort,
+    activity: &BTreeMap<PathBuf, Activity>,
 ) -> Vec<usize> {
     let tokens: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut indices: Vec<_> = groups
@@ -154,6 +180,11 @@ pub fn visible(
     indices.sort_by(|&a, &b| {
         let (a, b) = (&groups[a], &groups[b]);
         let order = match sort {
+            Sort::Recent => activity
+                .get(&identity(b))
+                .and_then(|a| a.latest())
+                .cmp(&activity.get(&identity(a)).and_then(|a| a.latest()))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
             Sort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
             Sort::SizeAscending => a.bytes().cmp(&b.bytes()),
             Sort::SizeDescending => b.bytes().cmp(&a.bytes()),
@@ -201,7 +232,8 @@ mod tests {
                 "fixturepublisher coding",
                 &BTreeSet::new(),
                 false,
-                Sort::Name
+                Sort::Name,
+                &BTreeMap::new()
             ),
             vec![0]
         );
@@ -211,18 +243,42 @@ mod tests {
     }
 
     #[test]
+    fn recent_uses_latest_observed_event_then_name_and_never_file_mtime() {
+        let groups = vec![
+            sample("Z", 10, 15),
+            sample("B", 20, 15),
+            sample("A", 30, 15),
+            sample("C", 40, 15),
+        ];
+        let mut activity = BTreeMap::new();
+        activity.insert(
+            identity(&groups[0]),
+            Activity { last_ready: Some(20), last_download: Some(10) },
+        );
+        activity.insert(
+            identity(&groups[1]),
+            Activity { last_ready: None, last_download: Some(30) },
+        );
+        assert_eq!(
+            visible(&groups, "", &BTreeSet::new(), false, Sort::default(), &activity),
+            vec![1, 0, 2, 3]
+        );
+        assert_eq!(Sort::SizeDescending.next(), Sort::Recent);
+    }
+
+    #[test]
     fn filters_and_sorts() {
         let groups = vec![sample("Z", 100, 15), sample("A", 200, 7)];
         let favorites = BTreeSet::from([identity(&groups[0])]);
         assert_eq!(
-            visible(&groups, "qwen q4_k_m", &favorites, false, Sort::Name),
+            visible(&groups, "qwen q4_k_m", &favorites, false, Sort::Name, &BTreeMap::new()),
             vec![0]
         );
         assert_eq!(
-            visible(&groups, "", &favorites, false, Sort::SizeDescending),
+            visible(&groups, "", &favorites, false, Sort::SizeDescending, &BTreeMap::new()),
             vec![1, 0]
         );
-        assert_eq!(visible(&groups, "", &favorites, true, Sort::Name), vec![0]);
+        assert_eq!(visible(&groups, "", &favorites, true, Sort::Name, &BTreeMap::new()), vec![0]);
         assert_eq!(quantization(Some(999)), "Type 999");
     }
 }
