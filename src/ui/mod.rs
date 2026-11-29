@@ -565,7 +565,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     } else if app.download_destination.is_some() {
         "↑↓ choose storage  Enter confirm & download  Esc cancel"
     } else if app.projects.is_some() {
-        "Enter select  r recall model  F forget record  o open folder  Esc back"
+        "Enter select  r recall model  R restore profile  F forget record/profile  Esc back"
     } else if app.backend_open && app.backend_confirmation.is_some() {
         "y confirm  n cancel  Esc back"
     } else if app.edit.is_some() {
