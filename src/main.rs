@@ -63,6 +63,11 @@ fn apply_effect(
         Ok(Effect::None) => {}
         Ok(Effect::Launch(plan, mode)) if mode == llamancer::agents::TerminalMode::NewWindow => {
             let scope = runtime.agent_scope();
+            if runtime.app.launch_progress.is_some() {
+                let _ = terminal.draw(|frame| {
+                    ui::draw_themed(frame, &runtime.app, &runtime.theme);
+                });
+            }
             runtime.app.notice = match plan.terminal_command(mode).and_then(|mut command| {
                 command
                     .stdin(Stdio::null())
@@ -72,7 +77,7 @@ fn apply_effect(
             }) {
                 Ok(child) => {
                     agent_windows.push((child, scope));
-                    "Starting agent in a separate window; Llamancer stays open".into()
+                    "Agent window process started; agent readiness not yet verified".into()
                 }
                 Err(e) => {
                     if !agent_windows.iter().any(|(_, s)| *s == scope) {
@@ -81,6 +86,7 @@ fn apply_effect(
                     format!("Agent window failed: {e}")
                 }
             };
+            runtime.app.launch_progress = None;
         }
         Ok(Effect::Launch(plan, mode)) => {
             runtime.app.notice = match plan

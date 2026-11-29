@@ -173,7 +173,8 @@ fn content_regions(body: Rect, app: &App) -> (Rect, Option<Rect>) {
         && app.profile_editor.is_none()
         && app.fit_report.is_none()
         && app.quarantine_confirmation.is_none()
-        && !app.server.show_logs;
+        && !app.server.show_logs
+        && app.launch_progress.is_none();
     if app.launch_menu.is_some() {
         return (body, None);
     }
@@ -525,6 +526,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
             || app.fit_report.is_some()
             || app.edit.is_some()
             || app.quarantine_confirmation.is_some()
+            || app.launch_progress.is_some()
         {
             paragraph.wrap(Wrap { trim: false })
         } else {

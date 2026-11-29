@@ -4,6 +4,26 @@ use ratatui::layout::Rect;
 pub fn content(app: &App, body: Rect) -> (&'static str, String) {
     if let Some(warning) = &app.probe_warning {
         ("Tool compatibility warning",format!("{}\n\nSynthetic tool-call test only; a pass does not guarantee future tool reliability.\nNo tools were executed.\n\nEnter: continue anyway   Esc: cancel agent",super::safe(warning)))
+    } else if let Some(progress) = &app.launch_progress {
+        let width = usize::from(body.width.saturating_sub(8)).clamp(1, 40);
+        let elapsed = progress.started.elapsed().as_secs();
+        let content = format!(
+            "{}\nBackend: {}\nAgent: {}\n\n{}\n{}  {:02}:{:02}\n\n{}\n\n{}",
+            super::safe(&progress.model),
+            super::safe(&progress.backend),
+            super::safe(&progress.agent),
+            progress.stage.label(),
+            progress.stage.pulse(app.activity_frame, width),
+            elapsed / 60,
+            elapsed % 60,
+            super::safe(&app.server.status),
+            if progress.stage == crate::app::LaunchStage::OpeningWindow {
+                "Model ready. Requesting a separate agent window."
+            } else {
+                "Esc: cancel automatic agent launch (inference remains available)."
+            },
+        );
+        ("Summoning your model", content)
     } else if let Some(g) = &app.launch_menu {
         let mut lines = vec![
             format!(
