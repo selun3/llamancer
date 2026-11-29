@@ -1,0 +1,29 @@
+# Maintainer: Llamancer contributors
+pkgname=llamancer
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Terminal control center for local llama.cpp inference'
+arch=('x86_64' 'aarch64')
+url='https://github.com/selun3/llamancer'
+license=('MIT')
+depends=('gcc-libs' 'glibc')
+makedepends=('rust' 'python')
+optdepends=('kitty: separate agent windows' 'btop: resource monitoring' 'xdg-utils: open the server Web UI')
+options=('!lto' '!debug' 'docs')
+source=("llamancer-${pkgver}.tar.gz")
+sha256sums=('@SOURCE_SHA256@')
+
+build() {
+  cd "llamancer-${pkgver}"
+  cargo build --locked --release
+}
+
+check() {
+  cd "llamancer-${pkgver}"
+  cargo test --locked --all-targets
+}
+
+package() {
+  cd "llamancer-${pkgver}"
+  scripts/stage-native-package.sh "$pkgdir" "$PWD/target/release/llamancer"
+}
