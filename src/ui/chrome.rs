@@ -672,14 +672,9 @@ pub fn aside(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
                 lines.push(Line::raw(""));
                 lines.push(Line::styled("Agent", p.muted));
                 lines.push(Line::raw(safe(&app.config.default_agent)));
-                if let Some(n) = crate::models::fit::available_ram() {
-                    lines.push(Line::raw(""));
-                    lines.push(Line::styled("System memory", p.muted));
-                    lines.push(Line::raw(format!(
-                        "{:.1} GiB available",
-                        n as f64 / 1073741824.0
-                    )));
-                }
+                lines.push(Line::raw(""));
+                lines.push(Line::styled("Local host resources", p.muted));
+                lines.extend(crate::ui::resource_lines(app).into_iter().map(Line::raw));
                 if let Some(n) = s.active_context {
                     lines.push(Line::raw(format!("Requested context: {n}")));
                 }

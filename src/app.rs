@@ -116,6 +116,7 @@ pub struct App {
     pub sort: Sort,
     pub profile_editor: Option<crate::models::profile::Editor>,
     pub server: crate::llama::session::Controller,
+    pub resources: Option<crate::llama::telemetry::Sample>,
     pub discovery: crate::huggingface::discovery::Discovery,
     pub downloads: Option<crate::downloads::Controller>,
 }

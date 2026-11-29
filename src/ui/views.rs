@@ -637,12 +637,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                         lines
                             .push("For multiple models: B choose backend → s Start router.".into());
                     }
-                    if let Some(n) = crate::models::fit::available_ram() {
-                        lines.push(format!(
-                            "System RAM: {:.1} GiB available",
-                            n as f64 / 1073741824.0
-                        ));
-                    }
+                    lines.extend(super::resource_lines(app));
                     if let Some(n) = server.selected().and_then(|m| m.context_limit()) {
                         lines.push(format!("Reported context: {n}"));
                     } else if let Some(n) = server.active_context {
