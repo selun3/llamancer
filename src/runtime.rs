@@ -45,6 +45,8 @@ pub struct Runtime {
     scan: Option<Job<Scan>>,
     folder_picker: Option<(Field, Job<Option<PathBuf>>)>,
     rescan_pending: bool,
+    ready_generation: Option<u64>,
+    ready_models: std::collections::HashSet<PathBuf>,
     pending_agent: Option<(Option<String>, std::time::Instant, bool)>,
     probe: Option<Job<()>>,
     probe_attempted: bool,
@@ -81,6 +83,8 @@ impl Runtime {
             scan: None,
             folder_picker: None,
             rescan_pending: false,
+            ready_generation: None,
+            ready_models: Default::default(),
             pending_agent: None,
             probe: None,
             probe_attempted: false,
@@ -159,6 +163,7 @@ impl Runtime {
         }
 
         self.app.server.tick(&self.app.config);
+        self.observe_ready_models();
         self.release_finished();
         self.app.discovery.tick();
         if let Some(d) = self.app.downloads.as_mut() {
@@ -234,6 +239,85 @@ impl Runtime {
             }
         }
     }
+    fn record_model_ready(&mut self, paths: &[PathBuf]) {
+        let Some(now) = models::library::now() else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let previous = self.app.selected().map(models::library::identity);
+        let mut next = self.app.config.clone();
+        for path in paths {
+            let activity = next.model_activity.entry(path.clone()).or_default();
+            activity.last_ready = activity.last_ready.max(Some(now));
+        }
+        if next.model_activity == self.app.config.model_activity {
+            return;
+        }
+        if let Err(error) = self.persist(next) {
+            self.app.notice = format!("Model activity not saved: {error}");
+            return;
+        }
+        self.restore_model_selection(previous);
+    }
+
+    fn restore_model_selection(&mut self, previous: Option<PathBuf>) {
+        if let Some(index) = previous.and_then(|id| {
+            self.app
+                .visible()
+                .iter()
+                .position(|&i| models::library::identity(&self.app.candidates[i]) == id)
+        }) {
+            self.app.model_cursor = index;
+        } else {
+            self.app.clamp_cursor();
+        }
+    }
+
+    fn observe_ready_models(&mut self) {
+        let server = &self.app.server;
+        if !server.owns_server() {
+            self.ready_generation = None;
+            self.ready_models.clear();
+            return;
+        }
+        if self.ready_generation != Some(server.generation) {
+            self.ready_generation = Some(server.generation);
+            self.ready_models.clear();
+        }
+        // A missing snapshot during refresh is not an unload. Only a confirmed
+        // healthy snapshot can establish a readiness transition.
+        let Some(snapshot) = server.snapshot.as_ref() else {
+            return;
+        };
+        let mut retained = std::collections::HashSet::new();
+        let mut newly_ready = Vec::new();
+        for group in &self.app.candidates {
+            let ready = if snapshot.router {
+                let id = crate::llama::router::id(group);
+                snapshot
+                    .models
+                    .iter()
+                    .find(|model| model.id == id)
+                    .map(|model| model.state())
+            } else if server.is_single_model(group) && !snapshot.models.is_empty() {
+                Some("loaded")
+            } else {
+                None
+            };
+            if matches!(ready, Some("loaded" | "sleeping")) {
+                let identity = models::library::identity(group);
+                if ready == Some("loaded") && !self.ready_models.contains(&identity) {
+                    newly_ready.push(identity.clone());
+                }
+                retained.insert(identity);
+            }
+        }
+        self.ready_models = retained;
+        self.record_model_ready(&newly_ready);
+    }
+
     /// Only the explicit launch confirmation can arm this continuation.
     pub fn poll_launch(&mut self) -> io::Result<Effect> {
         let Some((target, deadline, exclusive)) = self.pending_agent.as_ref() else {
@@ -505,6 +589,10 @@ impl Runtime {
             exclusive = true;
             None
         };
+        // Reusing an already-ready managed model is also explicit activity.
+        if !exclusive && self.ready_models.contains(&identity) {
+            self.record_model_ready(&[identity]);
+        }
         self.app.tab = 3;
         let scope = AgentScope {
             generation: self.app.server.generation,
@@ -2098,8 +2186,9 @@ impl Runtime {
                 self.app.details = false;
             }
             KeyCode::Char('s') => {
+                let previous = self.app.selected().map(models::library::identity);
                 self.app.sort = self.app.sort.next();
-                self.app.model_cursor = 0;
+                self.restore_model_selection(previous);
                 self.app.details = false;
             }
             KeyCode::Char('v') => {
