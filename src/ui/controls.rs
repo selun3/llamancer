@@ -40,7 +40,13 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
     use KeyCode::{Backspace, Char, Enter};
     if app.quarantine_confirmation.is_some() {
         let (body, _) = content_regions(regions(area)[2], app);
-        return movement_buttons(body, app.quarantine_confirmation == Some(true));
+        let mut buttons = movement_buttons(body, app.quarantine_confirmation == Some(true));
+        if app.purge_confirmation {
+            if let Some(confirm) = buttons.get_mut(1) {
+                confirm.label = "Delete forever".into();
+            }
+        }
+        return buttons;
     }
     if app.folder_browsing || (!visible(app) && !(app.projects.is_some() && app.picker.is_none())) {
         return vec![];
@@ -176,6 +182,9 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                         ),
                     );
                 }
+            }
+            if !d.busy() && selected.is_some_and(|g| matches!(g.state, "Quarantined" | "Purge pending")) {
+                actions.insert(0, ("Purge forever".into(), Key(Char('D'))));
             }
             actions.push(("Discover".into(), Key(Char('2'))));
             if !d.busy()
