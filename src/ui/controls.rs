@@ -155,6 +155,22 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
             } else if selected.is_some_and(|g| g.state == "Quarantined") {
                 actions.push(("Restore model".into(), Key(Char('T'))));
             }
+            if !d.busy() {
+                actions.insert(0, ("Clear history".into(), Key(Char('c'))));
+                if d.show_history || d.history_count() > 0 {
+                    actions.insert(
+                        1,
+                        (
+                            if d.show_history {
+                                "Hide history".into()
+                            } else {
+                                "Show history".into()
+                            },
+                            Key(Char('H')),
+                        ),
+                    );
+                }
+            }
             actions.push(("Discover".into(), Key(Char('2'))));
             if !d.busy()
                 && d.queue
