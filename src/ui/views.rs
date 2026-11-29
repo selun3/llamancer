@@ -704,6 +704,11 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                     lines.push(String::new());
                     match crate::settings::Field::ALL[app.setting].category(){
                         "Storage"=>{
+                            let usage = crate::models::group::indexed_storage(&app.candidates);
+                            let gib = |bytes: u64| bytes as f64 / 1073741824.0;
+                            lines.push(format!("Indexed GGUF: {:.2} GiB · {} files (logical size)", gib(usage.total()), usage.files));
+                            lines.push(format!("Runnable {:.2} · Auxiliary {:.2} · Incomplete {:.2} · Other {:.2} GiB", gib(usage.runnable_bytes), gib(usage.auxiliary_bytes), gib(usage.incomplete_bytes), gib(usage.unclassified_bytes)));
+                            lines.push("Indexed visible files only; not free/reclaimable disk space.".into());
                             lines.push("Model folders".into());
                             if app.config.model_roots.is_empty(){lines.push("  None configured".into());}
                             for p in &app.config.model_roots{lines.push(format!("  {}",super::safe(&p.to_string_lossy())));}
