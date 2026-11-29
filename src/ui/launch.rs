@@ -278,8 +278,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
         use crate::models::profile::Field;
         let stored = app
             .config
-            .profiles
-            .get(&crate::models::library::identity(g))
+            .stored_profile(&crate::models::library::identity(g))
             .cloned()
             .unwrap_or_default();
         let embedded = g.files.first().map(|f| &f.metadata.sampling);
