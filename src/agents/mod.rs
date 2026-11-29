@@ -1,5 +1,6 @@
 //! Non-invasive coding-agent launch plans; no shell interpolation or config rewrites.
 
+pub mod opencode;
 pub mod registry;
 
 use crate::llama::client::endpoint;
