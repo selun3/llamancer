@@ -63,7 +63,10 @@ pub(super) fn draw(frame: &mut Frame, app: &App, p: &Palette) {
     let display_name = format!("{}▏", safe(name));
     let rows = vec![
         Line::styled("Folder name", p.muted),
-        Line::styled(super::clip(&display_name, usize::from(inner.width)), p.selected),
+        Line::styled(
+            super::clip(&display_name, usize::from(inner.width)),
+            p.selected,
+        ),
         Line::styled(format!("Destination: {destination}"), p.dim),
         Line::styled(safe(&app.notice), p.base.fg(p.orange)),
     ];
@@ -78,7 +81,10 @@ pub(super) fn draw(frame: &mut Frame, app: &App, p: &Palette) {
     );
     if let Some([create, cancel]) = buttons(rect) {
         frame.render_widget(Paragraph::new(" Create ").centered().style(p.brand), create);
-        frame.render_widget(Paragraph::new(" Cancel ").centered().style(p.surface), cancel);
+        frame.render_widget(
+            Paragraph::new(" Cancel ").centered().style(p.surface),
+            cancel,
+        );
     }
 }
 
