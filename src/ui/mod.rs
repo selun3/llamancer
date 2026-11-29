@@ -407,8 +407,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_themed(frame, app, &Theme::default());
 }
 
-pub fn new_project_header_hit(area: Rect, x: u16, y: u16) -> bool {
-    chrome::new_project_button(regions(area)[0])
+pub fn new_project_header_hit(area: Rect, app: &App, x: u16, y: u16) -> bool {
+    chrome::new_project_button(regions(area)[0], app)
         .is_some_and(|button| button.contains(ratatui::layout::Position::new(x, y)))
 }
 

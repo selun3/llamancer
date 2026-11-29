@@ -28,6 +28,12 @@ directories, real Hub search/download, and cleans up the managed server.
 
 ---
 
+## Project shortcut on the development branch
+
+The **New project** button sits immediately after the active project folder. This Kitty capture shows the dialog opened with the mouse in a compact terminal.
+
+![New project beside the active project folder](../assets/screenshots/new-project-next-to-folder.png)
+
 ## Previous captures
 
 # Screenshots and terminal captures

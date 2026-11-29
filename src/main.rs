@@ -567,7 +567,12 @@ fn main() -> io::Result<()> {
                                 }
                                 last_click = None;
                             } else if !runtime.modal()
-                                && ui::new_project_header_hit(area, mouse.column, mouse.row)
+                                && ui::new_project_header_hit(
+                                    area,
+                                    &runtime.app,
+                                    mouse.column,
+                                    mouse.row,
+                                )
                             {
                                 let effect = runtime.open_new_project().map(|_| Effect::None);
                                 apply_effect(
