@@ -26,8 +26,9 @@ jobs:
         env:
           CLI: ${{ runner.temp }}/opencode-fixture/node_modules/.bin/opencode
         run: |
+          node_path="$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin"
           sudo unshare --net -- bash -c '
             set -eu
             ip link set lo up
-            exec runuser -u "$1" -- env -i PATH=/usr/local/bin:/usr/bin:/bin /usr/bin/python3 -B "$2" "$3" "$4"
-          ' _ "$USER" "$PWD/tests/opencode_v2_smoke.py" "$CLI" "$PWD/target/debug/examples/opencode_fixture_config"
+            exec runuser -u "$1" -- env -i PATH="$5" /usr/bin/python3 -B "$2" "$3" "$4"
+          ' _ "$USER" "$PWD/tests/opencode_v2_smoke.py" "$CLI" "$PWD/target/debug/examples/opencode_fixture_config" "$node_path"
