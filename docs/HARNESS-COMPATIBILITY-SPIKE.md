@@ -37,7 +37,7 @@ Sources (living documentation, not version pins):
 | Goose | [v1.61.1](https://github.com/aaif-goose/goose/releases/tag/v1.61.1) | Pending |
 | OpenClaw | [v2026.11.12](https://github.com/openclaw/openclaw/releases/tag/v2026.11.12) | Pending |
 
-The OpenCode evidence is limited to the [pinned text acceptance run](https://github.com/selun3/llamancer/actions/runs/46277101289). The shared fixture's own tests exercise fragmented tool arguments and the follow-up response. Executable tool dispatch, permission enforcement, session lifecycle, auxiliary routing and launch-time isolation need separate tests before enabling OpenCode from the UI. New adapters remain disabled.
+The [pinned text run](https://github.com/selun3/llamancer/actions/runs/46277101289) was followed by [executable acceptance of explicit session resume, an authenticated streamed local file read and policy denial](https://github.com/selun3/llamancer/actions/runs/46281112439). Each check used a synthetic endpoint and OS network isolation. Production launch-time isolation, config precedence, and auxiliary routing need separate acceptance before enabling OpenCode from the UI. New adapters remain disabled.
 
 ## Proposed contract
 

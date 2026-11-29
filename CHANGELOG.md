@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Added direct project selection and creation, last-ready model recall, a Library action to reopen the last ready model, and explicit per-project inference profile restore.
+- Added a command palette, launch progress, library provenance, storage views, live resource telemetry and shareable redacted diagnostics.
+- Added private optional provider credentials, an offline sequential team policy library and rollback to a previously verified backend. OMP remains the default coding agent.
+- Verified text, explicit session resume, streamed local file reads and policy denial with the pinned OpenCode 2.2.6 executable against a loopback fixture. Launch remains disabled pending production isolation and routing acceptance.
+- Added an explicitly confirmed, resumable purge of verified managed quarantine, with projector dependency protection.
+- Added native Linux package builds and disposable distro installation checks.
+
 ## 0.1.0 — 2026-11-28
 
 - First stable Linux release of the model-first Library, Discover, Downloads, inference profiles and independent Kitty/OMP workflow.

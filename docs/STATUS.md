@@ -1,6 +1,6 @@
 # Development status
 
-The current Linux release is v0.1.0. Supported GPU workflows use AMD ROCm or Vulkan.
+Supported GPU workflows use AMD ROCm or Vulkan. See [GitHub Releases](https://github.com/selun3/llamancer/releases) for published versions.
 
 | Area | Implemented and validated | Outstanding release evidence |
 | --- | --- | --- |
@@ -10,6 +10,16 @@ The current Linux release is v0.1.0. Supported GPU workflows use AMD ROCm or Vul
 | Hub | Public and authorized gated checksum/index verification, real multi-root pause/resume, pinned directory identity, scoped credential discovery, quarantine and restore | Broader private-repository configurations |
 | Agents | Real OMP/Pi read-tool execution, graphical normal exit, configured-default precedence, scoped authenticated OMP profile/daemon, custom Kitty launch | Broader versions, arbitrary project extensions and model-specific fidelity |
 | Release | Native x86_64/aarch64, Rust 1.88, Arch packaging, checksum archives and current RustSec audit | Broader hardware and distribution compatibility; registry publication |
+
+## v0.2.0 candidate evidence — 2026-11-29
+
+- Andromeda, Radeon RX 9070 XT, commit `6abee158`. Actual authenticated single-model and router generation passed on ROCm0 and Vulkan0 with the checksum-pinned public stories260K test model, llama.cpp b12721, five requested GPU layers and context 2048. The integration checked lifecycle and sampled VRAM around load and shutdown.
+- On the same hardware, direct b12726 llama.cpp sessions using ROCm0 and Vulkan0 each generated an independent Python GCD function. This run used [Unsloth's Flash Next UD-IQ1_S at revision 766911a](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/766911a6b7369840a91dbcd95f9f997acaab6cd6/UD-IQ1_S), all three SHA-256-verified public shards, ten requested GPU layers, context 8192 and one slot. Each program passed eight cases inside a read-only, network-isolated environment. This demonstrates direct backend generation for that quantization.
+- OMP 19.2.0 in real Kitty completed the scoped authenticated editor test on ROCm b12726 with checksum-pinned Qwen3-4B-Instruct-2507 Q4_K_M. The previous Qwen3-0.6B run opened the editor but timed out on the exact-answer check. The 4B run produced the required answer, preserved the synthetic stored provider, and removed the scoped profile and daemon on exit.
+- PTY mouse input on the same Llamancer revision passed row double-click, launch and profile presets, effective context restart, theme selection, modal isolation, scroll-safe confirmation and server stop. The [Dracula gallery](SCREENSHOTS.md) records the actual v0.2.0 candidate UI in Kitty at the feature set from commit `a494df3`.
+- Bollodramas ran the two local protocol fixture self-tests on aarch64 at `6abee158`. Hosted Linux CI completed [live CPU inference, Hub and vision tests on both architectures](https://github.com/selun3/llamancer/actions/runs/46280104953). The Raspberry Pi stayed on its installed toolchain and ran only the lightweight fixture.
+- OpenCode 2.2.6 passed [isolated text, explicit session resume, authenticated streamed file reads and policy denial](https://github.com/selun3/llamancer/actions/runs/46281112439) against a synthetic loopback endpoint. Launch remains disabled pending production isolation and routing acceptance.
+- OMP 19.2.0 accepted an exact session path emitted by its own persistence in a fresh home with only loopback available. The streamed fixture received both the first and resumed prompts. Llamancer's Library action restores model and inference preferences. OMP conversation selection is still agent-managed.
 
 ## v0.1.0 on Andromeda
 

@@ -81,7 +81,10 @@ jobs:
               apt-get update -qq
               apt-get install -y -qq python3 libgcc-s1
               bash scripts/package-debian.sh "$VERSION" /out
+              repeat="$(mktemp -d)"
+              bash scripts/package-debian.sh "$VERSION" "$repeat"
               package=(/out/*.deb)
+              cmp "${package[0]}" "$repeat/${package[0]##*/}"
               test "$(dpkg-deb -f "${package[0]}" Architecture)" = "$(dpkg --print-architecture)"
               dpkg --path-include="/usr/share/doc/llamancer/*" --path-include="/usr/share/man/man1/llamancer.1.gz" -i "${package[0]}"
               bash tests/native-package-smoke.sh "$VERSION"
@@ -99,6 +102,10 @@ jobs:
                 --define "_rpmdir /out" --define "release_version $VERSION" packaging/rpm/llamancer.spec
               mv /out/"$(uname -m)"/*.rpm /out/
               package=(/out/*.rpm)
+              repeat="$(mktemp -d)"
+              rpmbuild -bb --define "_topdir $repeat" \
+                --define "release_version $VERSION" packaging/rpm/llamancer.spec
+              cmp "${package[0]}" "$repeat/RPMS/$(uname -m)/${package[0]##*/}"
               test "$(rpm -qp --qf "%{ARCH}" "${package[0]}")" = "$(uname -m)"
               dnf --setopt=tsflags= install -y "${package[0]}"
               bash tests/native-package-smoke.sh "$VERSION"
@@ -120,6 +127,11 @@ jobs:
               cp /out/PKGBUILD "/out/llamancer-$VERSION.tar.gz" /home/builder/
               chown -R builder:builder /home/builder
               runuser -u builder -- bash -ec "cd /home/builder && makepkg --noconfirm"
+              install -d -o builder -g builder /home/builder/repeat
+              runuser -u builder -- env PKGDEST=/home/builder/repeat \
+                bash -ec "cd /home/builder && makepkg --noconfirm --repackage"
+              package=(/home/builder/*.pkg.tar.zst)
+              cmp "${package[0]}" "/home/builder/repeat/${package[0]##*/}"
               sed "/^[[:space:]]*NoExtract[[:space:]]*=/d" /etc/pacman.conf >/tmp/pacman.conf
               pacman --config /tmp/pacman.conf -U --noconfirm /home/builder/*.pkg.tar.zst
               bash tests/native-package-smoke.sh "$VERSION"

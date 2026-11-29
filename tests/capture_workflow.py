@@ -20,7 +20,8 @@ font = ImageFont.truetype(fontpath, 17)
 boldpath = sp.check_output(["fc-match","JetBrainsMono Nerd Font Mono:style=Bold","-f","%{file}"],text=True).strip()
 boldfont = ImageFont.truetype(boldpath,17)
 cw, ch = round(font.getlength("M")), 24
-default_bg, default_fg = "#171624","#e7e3f5"
+theme = os.environ.get("LLAMANCER_CAPTURE_THEME", "andromeda")
+default_bg, default_fg = ("#282a36", "#f8f8f2") if theme == "dracula" else ("#171624", "#e7e3f5")
 ansi16=["#171624","#f7768e","#a6e3b2","#f9e2af","#89b4fa","#b7a1f5","#8fe4ec","#e7e3f5","#686579","#ff9cac","#c4f3cb","#fbe8bd","#b2cdfd","#dac6fc","#b8f6f4","#ffffff"]
 def rgb256(i):
     if i<16:return ansi16[i]
@@ -108,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="llamancer-gallery-") as scratch:
     files=sorted(fixtures.glob("*.gguf"))
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     endpoint=f"http://127.0.0.1:{port}"
-    config={"theme":"andromeda","icon_mode":"nerd","model_imports":[str(p) for p in files],"model_roots":[str(modelroot)],"workspace_root":str(workspace),"project_dir":str(workspace/"asteria"),"server_binary":str(backend),"endpoint":endpoint,"device":"none","default_agent":"omp"}
+    config={"theme":theme,"icon_mode":"nerd","model_imports":[str(p) for p in files],"model_roots":[str(modelroot)],"workspace_root":str(workspace),"project_dir":str(workspace/"asteria"),"server_binary":str(backend),"endpoint":endpoint,"device":"none","default_agent":"omp"}
     (cfg/"config.toml").write_text("\n".join(f"{k}={json.dumps(v)}" for k,v in config.items())+"\n")
     env={k:v for k,v in gui.items() if k in ("PATH","DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","XDG_SESSION_TYPE","LANG","LC_ALL")}
     env.update(HOME=str(home),XDG_CONFIG_HOME=str(cfg.parent),XDG_DATA_HOME=str(root/"data"),HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
@@ -151,7 +152,12 @@ with tempfile.TemporaryDirectory(prefix="llamancer-gallery-") as scratch:
         wait("Queue complete",60)
         shot("downloads","Transfer dashboard")
         key("1");wait("stories260K")
-        key("f3");text("Qwen3.5-0.8B" if os.environ.get("LLAMANCER_CAPTURE_HYBRID") else "Qwen3-0.6B");key("esc");key("enter");key("down");key("enter")
+        key("f3");text("Qwen3.5-0.8B" if os.environ.get("LLAMANCER_CAPTURE_HYBRID") else "Qwen3-0.6B");key("esc");key("enter")
+        launch = wait("Run model only")
+        if "› Run model only" not in launch:
+            key("down")
+        wait("› Run model only")
+        key("enter")
         wait("Connected",60)
         shot("server","Actual context")
         key("x");wait("Managed server stopped")
