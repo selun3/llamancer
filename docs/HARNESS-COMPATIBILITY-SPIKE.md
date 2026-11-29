@@ -7,7 +7,7 @@ Status: research draft (2026-11-29). Tracks #142, #150–#152. No new supported 
 | Harness | Current evidence / candidate route | Outstanding gate |
 | --- | --- | --- |
 | OMP / Pi | Existing Llamancer adapters; preserve behavior | Regression and team capability checks for installed versions |
-| OpenCode | Official docs describe custom OpenAI-compatible providers and model selection; Hugging Face documents local llama.cpp | Scoped configuration, exact model, tool stream, no unintended remote activity |
+| OpenCode 2.x only | Native V2 `providers` / `package` / `settings`, using `@opencode/ai/providers/openai-compatible` for Chat Completions; explicit model mapping via `modelID` | Version gate, scoped configuration, exact model, tool stream, no unintended remote activity |
 | Hermes Agent | Official docs describe custom OpenAI-compatible endpoints and local llama.cpp | Scoped profile, auxiliary providers/fallbacks, tool stream, session and daemon isolation |
 | Codex CLI | Official docs describe noninteractive CLI, SDK and App Server; Responses-based provider integration needs verification for local endpoint | Pin version, Responses events, approvals, model compatibility, no silent fallback |
 | Claude Code | Official docs discuss gateway configuration and authentication | Verify supported protocol/auth and local compatibility; do not presume OpenAI Chat Completions works |
@@ -17,6 +17,7 @@ Status: research draft (2026-11-29). Tracks #142, #150–#152. No new supported 
 
 Sources (living documentation, not version pins):
 - https://opencode.ai/docs/models/ and https://opencode.ai/docs/providers
+- https://opencode.ai/docs/migrate-v1/ and https://opencode.ai/docs/policies/ (native V2 configuration and provider policy semantics)
 - https://hermes-agent.nousresearch.com/docs/integrations/providers and https://hermes-agent.nousresearch.com/docs/user-guide/features/fallback-providers
 - https://developers.openai.com/blog/codex-as-a-platform and https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server
 - https://code.claude.com/docs/en/settings and https://code.claude.com/docs/en/claude-code-on-the-web
@@ -32,7 +33,7 @@ Use a local fixture server with deterministic model discovery and synthetic tool
 
 ## Decision gates
 
-1. OpenCode and Hermes are first candidates for direct local launch; Aider is a low-complexity alternative to evaluate.
+1. OpenCode V2 and Hermes are first candidates for direct local launch; Aider is a low-complexity alternative to evaluate. OpenCode V1 is out of scope by maintainer decision. Do not emit legacy V1 configuration or maintain a fallback adapter. Check the executable version before enabling any launch and document exact tested V2 releases. V2 config isolation, provider policies, auxiliary agents and egress still require runtime evidence.
 2. Codex basic launch and programmatic App Server are distinct tasks. Prove the actual protocol on pinned versions.
 3. Claude Code and Goose remain capability-gated. Avoid implementing a general protocol translator without evidence of need.
 4. OpenClaw stays experimental. No gateway installs or lifecycle management as a side effect of launching a coding agent.
