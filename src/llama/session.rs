@@ -209,9 +209,7 @@ impl Controller {
                 );
                 if let Some(n) = plan.tokens {
                     config
-                        .profiles
-                        .entry(identity(group))
-                        .or_default()
+                        .stored_profile_mut(identity(group))
                         .engine
                         .context_size = Some(n);
                 }
