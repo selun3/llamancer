@@ -1362,7 +1362,9 @@ impl Controller {
     }
     fn hidden(&self, g: &BundleView) -> bool {
         self.terminal_history(g)
-            && g.indices.iter().all(|&i| self.queue.items[i].history_hidden)
+            && g.indices
+                .iter()
+                .all(|&i| self.queue.items[i].history_hidden)
     }
     pub fn history_count(&self) -> usize {
         self.all_bundles().iter().filter(|g| self.hidden(g)).count()
@@ -2429,7 +2431,9 @@ mod tests {
         let mut failed = fixture(dir.path());
         failed.file.name = "failed.gguf".into();
         failed.state = State::Failed;
-        let partial = destination(&failed).unwrap().with_file_name("failed.gguf.part");
+        let partial = destination(&failed)
+            .unwrap()
+            .with_file_name("failed.gguf.part");
         fs::write(&partial, b"abc").unwrap();
         let mut queued = fixture(dir.path());
         queued.file.name = "queued.gguf".into();
@@ -2452,7 +2456,8 @@ mod tests {
         assert_eq!(d.bundles().len(), 4);
         d.toggle_history();
         let failed = d.queue.items[1].file.clone();
-        d.add(vec![failed], dir.path().canonicalize().unwrap()).unwrap();
+        d.add(vec![failed], dir.path().canonicalize().unwrap())
+            .unwrap();
         assert_eq!(d.bundles().len(), 3);
         assert_eq!(d.history_count(), 1);
     }
