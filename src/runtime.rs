@@ -2,7 +2,7 @@
 use crate::backends::{self, Kind};
 use crate::{
     agents::{AgentAdapter, Custom, LaunchPlan, Native, Pi},
-    app::{Action, App},
+    app::{Action, App, LaunchProgress, LaunchStage},
     config::{self, Config},
     jobs::Job,
     models::{self, Scan},
@@ -366,6 +366,7 @@ impl Runtime {
             }
             self.app.probe_warning = None;
             self.app.launching_agent = false;
+            self.app.launch_progress = None;
             let status = server.status.clone();
             if exclusive {
                 self.window_closed(Some(scope));
@@ -373,6 +374,11 @@ impl Runtime {
             return Err(io::Error::other(format!(
                 "Agent launch cancelled: {status}"
             )));
+        }
+        if let Some(progress) = self.app.launch_progress.as_mut() {
+            if server.owns_server() && progress.stage == LaunchStage::Preparing {
+                progress.stage = LaunchStage::WaitingForModel;
+            }
         }
         if server.busy() || !server.owns_server() {
             return Ok(Effect::None);
@@ -418,6 +424,9 @@ impl Runtime {
                 if let Some((_, deadline, _)) = self.pending_agent.as_mut() {
                     *deadline = std::time::Instant::now() + std::time::Duration::from_secs(190);
                 }
+                if let Some(progress) = self.app.launch_progress.as_mut() {
+                    progress.stage = LaunchStage::CheckingTools;
+                }
                 self.app.notice = "Checking tool arguments (no commands executed)…".into();
                 return Ok(Effect::None);
             }
@@ -436,6 +445,9 @@ impl Runtime {
             }
         }
         let (target, _, exclusive) = self.pending_agent.take().unwrap();
+        if let Some(progress) = self.app.launch_progress.as_mut() {
+            progress.stage = LaunchStage::OpeningWindow;
+        }
         self.app.launching_agent = false;
         if let Some(id) = target {
             self.app.server.select_id(&id)?;
@@ -444,8 +456,11 @@ impl Runtime {
         }
         let scope = self.agent_scope();
         let result = self.launch_agent(crate::agents::TerminalMode::NewWindow);
-        if result.is_err() && exclusive {
-            self.window_closed(scope);
+        if result.is_err() {
+            self.app.launch_progress = None;
+            if exclusive {
+                self.window_closed(scope);
+            }
         }
         result
     }
@@ -516,6 +531,7 @@ impl Runtime {
             return Err(io::Error::other("Wait for model quarantine"));
         }
         let agent = self.app.launch_cursor == 0;
+        let model_name = group.name.clone();
         if agent {
             if self.app.config.default_agent == "omp" {
                 self.app
@@ -642,6 +658,13 @@ impl Runtime {
                 exclusive,
             ));
             self.app.launching_agent = true;
+            self.app.launch_progress = Some(LaunchProgress {
+                model: model_name,
+                backend: self.app.config.server_binary.clone(),
+                agent: self.app.config.default_agent.clone(),
+                started: std::time::Instant::now(),
+                stage: LaunchStage::Preparing,
+            });
             self.app.notice =
                 "Starting model; agent opens in a new window when ready. Esc cancels agent launch."
                     .into();
@@ -1283,6 +1306,7 @@ impl Runtime {
                 }
                 self.app.probe_warning = None;
                 self.app.launching_agent = false;
+                self.app.launch_progress = None;
                 self.app.notice =
                     "Automatic agent launch cancelled; inference remains available.".into();
             }
