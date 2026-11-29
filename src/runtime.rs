@@ -1189,7 +1189,8 @@ impl Runtime {
                 "Saved model failed integrity audit; verify it first",
             ));
         }
-        let profile_changed = !restore_profile && self.app.config.effective_profile(group) != saved.profile;
+        let profile_changed =
+            !restore_profile && self.app.config.effective_profile(group) != saved.profile;
         let backend_changed = self.app.config.server_binary != saved.backend
             || self.app.config.device != saved.device;
         let agent_changed = saved
