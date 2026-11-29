@@ -57,6 +57,9 @@ pub struct Runtime {
     pending_agent: Option<(Option<String>, std::time::Instant, bool)>,
     pending_project: Option<PendingProjectPreference>,
     probe: Option<Job<()>>,
+    resource_job: Option<Job<crate::llama::telemetry::Sample>>,
+    resource_generation: u64,
+    resource_last: Option<std::time::Instant>,
     hub_connection: Option<Job<crate::huggingface::ConnectionStatus>>,
     probe_attempted: bool,
     auto_release: std::collections::HashSet<AgentScope>,
@@ -97,6 +100,9 @@ impl Runtime {
             pending_agent: None,
             pending_project: None,
             probe: None,
+            resource_job: None,
+            resource_generation: 0,
+            resource_last: None,
             hub_connection: None,
             probe_attempted: false,
             auto_release: Default::default(),
@@ -106,8 +112,43 @@ impl Runtime {
             diagnostics,
         })
     }
+    fn resource_due(&self) -> bool {
+        self.resource_last.is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(2))
+    }
+
+    fn update_resources(&mut self) {
+        if let Some(result) = self.resource_job.as_mut().and_then(|job| job.poll()) {
+            if let Some(job) = self.resource_job.take() {
+                job.finish();
+            }
+            if let Ok(mut sample) = result {
+                if self.resource_generation != self.app.server.generation
+                    || sample.owned_pid != self.app.server.owned_pid()
+                {
+                    sample.server_rss = None;
+                    sample.owned_pid = None;
+                }
+                self.app.resources = Some(sample);
+            }
+        }
+        if self.app.resources.as_ref().is_some_and(|sample| sample.owned_pid != self.app.server.owned_pid()) {
+            if let Some(sample) = self.app.resources.as_mut() {
+                sample.server_rss = None;
+                sample.owned_pid = None;
+            }
+        }
+        if self.app.tab == 3 && self.resource_job.is_none() && self.resource_due() {
+            self.resource_last = Some(std::time::Instant::now());
+            self.resource_generation = self.app.server.generation;
+            let pid = self.app.server.owned_pid();
+            self.resource_job = Job::start(move |_| Ok(crate::llama::telemetry::sample(pid))).ok();
+        }
+    }
+
     pub fn active(&self) -> bool {
         self.probe.is_some()
+            || self.resource_job.is_some()
+            || (self.app.tab == 3 && self.resource_due())
             || self.hub_connection.is_some()
             || self.folder_picker.is_some()
             || self.scan.is_some()
@@ -184,6 +225,7 @@ impl Runtime {
         }
 
         self.app.server.tick(&self.app.config);
+        self.update_resources();
         self.observe_ready_models();
         self.observe_project_preference();
         self.release_finished();
@@ -924,6 +966,10 @@ impl Runtime {
             .record(crate::diagnostics::Event::InputFailed, None);
     }
     pub fn shutdown(&mut self) -> io::Result<()> {
+        if let Some(job) = self.resource_job.take() {
+            job.cancel();
+            job.finish();
+        }
         if let Some(job) = self.hub_connection.take() {
             job.cancel();
             job.finish();
