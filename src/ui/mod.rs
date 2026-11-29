@@ -411,11 +411,7 @@ pub fn new_project_header_hit(area: Rect, x: u16, y: u16) -> bool {
         .is_some_and(|button| button.contains(ratatui::layout::Position::new(x, y)))
 }
 
-pub fn new_project_dialog_hit(
-    area: Rect,
-    x: u16,
-    y: u16,
-) -> Option<crossterm::event::KeyCode> {
+pub fn new_project_dialog_hit(area: Rect, x: u16, y: u16) -> Option<crossterm::event::KeyCode> {
     project_dialog::hit(area, x, y)
 }
 
