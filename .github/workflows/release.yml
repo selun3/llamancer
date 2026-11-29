@@ -77,12 +77,13 @@ jobs:
             -v "$PWD:/src:ro" -v "$PWD/dist:/out" \
             -v "$RUNNER_TEMP/package-root:/package-root:ro" -w /src debian:trixie-slim \
             bash -euc '
+              export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
               apt-get install -y -qq python3 libgcc-s1
               bash scripts/package-debian.sh "$VERSION" /out
               package=(/out/*.deb)
               test "$(dpkg-deb -f "${package[0]}" Architecture)" = "$(dpkg --print-architecture)"
-              dpkg -i "${package[0]}"
+              dpkg --path-include="/usr/share/doc/llamancer/*" -i "${package[0]}"
               bash tests/native-package-smoke.sh "$VERSION"
               dpkg --purge llamancer
               test ! -e /usr/bin/llamancer
