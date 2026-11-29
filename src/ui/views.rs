@@ -681,8 +681,15 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                                     } else {
                                         crate::huggingface::token_status().into()
                                     }
-                                } else if let crate::settings::Field::ProviderToken(provider) = field {
-                                    crate::config::config_dir().ok().map_or("Configuration unavailable", |root| crate::agents::credentials::status(&root, provider)).into()
+                                } else if let crate::settings::Field::ProviderToken(provider) =
+                                    field
+                                {
+                                    crate::config::config_dir()
+                                        .ok()
+                                        .map_or("Configuration unavailable", |root| {
+                                            crate::agents::credentials::status(&root, provider)
+                                        })
+                                        .into()
                                 } else {
                                     field.initial(&app.config)
                                 };
