@@ -103,7 +103,9 @@ fn managed_directory(root: &std::path::Path, create: bool) -> io::Result<std::pa
     let root_meta = std::fs::symlink_metadata(root)?;
     let uid = unsafe { libc::geteuid() };
     if !root_meta.is_dir() || root_meta.uid() != uid || root_meta.mode() & 0o022 != 0 {
-        return Err(io::Error::other("Unsafe application configuration directory"));
+        return Err(io::Error::other(
+            "Unsafe application configuration directory",
+        ));
     }
     if create {
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
@@ -114,7 +116,9 @@ fn managed_directory(root: &std::path::Path, create: bool) -> io::Result<std::pa
     }
     let meta = std::fs::symlink_metadata(&dir)?;
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        return Err(io::Error::other("Credential directory must be private and user-owned"));
+        return Err(io::Error::other(
+            "Credential directory must be private and user-owned",
+        ));
     }
     Ok(dir)
 }
@@ -132,10 +136,13 @@ pub fn save_managed_token(root: &std::path::Path, value: &str) -> io::Result<()>
     let dir = managed_directory(root, true)?;
     let path = dir.join("huggingface");
     if std::fs::symlink_metadata(&path).is_ok() && cached_token(&path).is_none() {
-        return Err(io::Error::other("Existing credential file is unsafe; inspect permissions"));
+        return Err(io::Error::other(
+            "Existing credential file is unsafe; inspect permissions",
+        ));
     }
     let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-    file.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
     file.write_all(token.as_bytes())?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|e| e.error)?;
@@ -151,7 +158,9 @@ pub fn remove_managed_token(root: &std::path::Path) -> io::Result<()> {
     };
     let path = dir.join("huggingface");
     if std::fs::symlink_metadata(&path).is_ok() && cached_token(&path).is_none() {
-        return Err(io::Error::other("Existing credential file is unsafe; inspect permissions"));
+        return Err(io::Error::other(
+            "Existing credential file is unsafe; inspect permissions",
+        ));
     }
     match std::fs::remove_file(path) {
         Ok(()) => std::fs::File::open(dir)?.sync_all(),
@@ -173,7 +182,11 @@ pub fn token_status() -> &'static str {
             "Invalid environment token"
         };
     }
-    if crate::config::config_dir().ok().and_then(|root| managed_token(&root)).is_some() {
+    if crate::config::config_dir()
+        .ok()
+        .and_then(|root| managed_token(&root))
+        .is_some()
+    {
         return "Saved in Llamancer (not tested)";
     }
     if !implicit_disabled() && token_path().and_then(|path| cached_token(&path)).is_some() {
@@ -187,7 +200,10 @@ fn hub_token() -> Option<String> {
     if let Ok(value) = std::env::var("HF_TOKEN") {
         return valid_token(&value);
     }
-    if let Some(token) = crate::config::config_dir().ok().and_then(|root| managed_token(&root)) {
+    if let Some(token) = crate::config::config_dir()
+        .ok()
+        .and_then(|root| managed_token(&root))
+    {
         return Some(token);
     }
     if implicit_disabled() {
@@ -548,20 +564,39 @@ mod tests {
         save_managed_token(root.path(), "hf_fixture_one").unwrap();
         let path = root.path().join("credentials/huggingface");
         assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
-        assert_eq!(managed_token(root.path()).as_deref(), Some("hf_fixture_one"));
+        assert_eq!(
+            managed_token(root.path()).as_deref(),
+            Some("hf_fixture_one")
+        );
         assert!(save_managed_token(root.path(), "invalid token").is_err());
-        assert_eq!(managed_token(root.path()).as_deref(), Some("hf_fixture_one"));
+        assert_eq!(
+            managed_token(root.path()).as_deref(),
+            Some("hf_fixture_one")
+        );
         save_managed_token(root.path(), "hf_fixture_two").unwrap();
-        assert_eq!(managed_token(root.path()).as_deref(), Some("hf_fixture_two"));
+        assert_eq!(
+            managed_token(root.path()).as_deref(),
+            Some("hf_fixture_two")
+        );
         remove_managed_token(root.path()).unwrap();
         assert!(managed_token(root.path()).is_none());
-        assert_eq!(std::fs::read_to_string(&external).unwrap(), "synthetic_external");
+        assert_eq!(
+            std::fs::read_to_string(&external).unwrap(),
+            "synthetic_external"
+        );
         std::os::unix::fs::symlink(&external, &path).unwrap();
         assert!(save_managed_token(root.path(), "hf_fixture_three").is_err());
         assert!(remove_managed_token(root.path()).is_err());
-        assert_eq!(std::fs::read_to_string(&external).unwrap(), "synthetic_external");
+        assert_eq!(
+            std::fs::read_to_string(&external).unwrap(),
+            "synthetic_external"
+        );
         std::fs::remove_file(&path).unwrap();
-        std::fs::set_permissions(root.path().join("credentials"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(
+            root.path().join("credentials"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         assert!(save_managed_token(root.path(), "hf_fixture_four").is_err());
     }
 
