@@ -386,6 +386,7 @@ mod tests {
             receipt: None,
             integrity_error: None,
             history_hidden: false,
+            completed_at: None,
         };
         let path = super::super::destination(&item).unwrap();
         fs::write(&path, b"abcdef").unwrap();
