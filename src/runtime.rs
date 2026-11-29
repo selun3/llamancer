@@ -367,7 +367,19 @@ impl Runtime {
         {
             return;
         }
-        if server.busy() || !server.owns_server() || !self.ready_models.contains(&pending.preference.model) {
+        let ready = server.snapshot.as_ref().is_some_and(|snapshot| {
+            self.app.candidates.iter().find(|group| {
+                models::library::identity(group) == pending.preference.model
+            }).is_some_and(|group| {
+                if snapshot.router {
+                    let id = crate::llama::router::id(group);
+                    snapshot.models.iter().any(|model| model.id == id && model.state() == "loaded")
+                } else {
+                    server.is_single_model(group) && !snapshot.models.is_empty()
+                }
+            })
+        });
+        if server.busy() || !server.owns_server() || !ready {
             self.pending_project = Some(pending);
             return;
         }
