@@ -212,7 +212,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
         ("Download destination", lines.join("\n"))
     } else if let Some(projects) = &app.projects {
         let (offset, capacity) = super::viewport(app.project_cursor, body.height, 4);
-        let mut lines = vec!["Select a folder or open it in your file manager.".into()];
+        let mut lines = vec!["Select a folder · r recall saved model · F forget saved record".into()];
         if projects.is_empty() {
             lines.push("No visible project folders found.".into());
         }
