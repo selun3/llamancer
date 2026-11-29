@@ -8,6 +8,65 @@ use ratatui::{
     Frame,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteAction {
+    Library,
+    Discover,
+    Downloads,
+    Server,
+    Settings,
+    Projects,
+    NewProject,
+    Backends,
+    Setup,
+    Scan,
+    Providers,
+    Storage,
+    Help,
+}
+
+impl PaletteAction {
+    pub const ALL: &'static [Self] = &[
+        Self::Library, Self::Discover, Self::Downloads, Self::Server, Self::Settings,
+        Self::Projects, Self::NewProject, Self::Backends, Self::Setup, Self::Scan,
+        Self::Providers, Self::Storage, Self::Help,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Library => "Go to Library",
+            Self::Discover => "Discover models",
+            Self::Downloads => "Go to Downloads",
+            Self::Server => "Go to Server",
+            Self::Settings => "Go to Settings",
+            Self::Projects => "Select project",
+            Self::NewProject => "Create new project…",
+            Self::Backends => "Open Backend Manager",
+            Self::Setup => "Open guided setup",
+            Self::Scan => "Refresh model index",
+            Self::Providers => "Settings: Providers / API keys",
+            Self::Storage => "Settings: Storage",
+            Self::Help => "Show keyboard shortcuts",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|action| action.label() == label)
+    }
+}
+
+fn palette_matches(query: &str) -> Vec<String> {
+    let query = query.to_lowercase();
+    PaletteAction::ALL.iter()
+        .map(|action| action.label())
+        .filter(|label| {
+            let label = label.to_lowercase();
+            query.split_whitespace().all(|word| label.contains(word))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Sort,
     Filters,
@@ -21,11 +80,13 @@ pub enum Kind {
     Sampler,
     RetryFresh,
     ClearHistory,
+    CommandPalette,
 }
 pub struct Picker {
     pub kind: Kind,
     pub cursor: usize,
     pub options: Vec<String>,
+    pub query: String,
 }
 impl Picker {
     pub fn new(kind: Kind, app: &App) -> Self {
@@ -40,7 +101,9 @@ impl Picker {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let palette: Vec<_> = PaletteAction::ALL.iter().map(|action| action.label()).collect();
         let choices: &[&str] = match kind {
+            CommandPalette => &palette,
             Sort if app.discovery.repo.is_some() => &[
                 "Balanced Q4/Q5 first",
                 "Smallest first",
@@ -185,6 +248,13 @@ impl Picker {
                 .position(|v| v.eq_ignore_ascii_case(&selected))
                 .unwrap_or(0),
             options: choices.iter().map(|s| s.to_string()).collect(),
+            query: String::new(),
+        }
+    }
+    pub fn update_palette(&mut self) {
+        if self.kind == Kind::CommandPalette {
+            self.options = palette_matches(&self.query);
+            self.cursor = 0;
         }
     }
     fn title(&self) -> &'static str {
@@ -201,6 +271,7 @@ impl Picker {
             Kind::Sampler => "Sampling defaults",
             Kind::RetryFresh => "Keep old bytes; download again?",
             Kind::ClearHistory => "Clear download history?",
+            Kind::CommandPalette => "Command palette · Ctrl+K",
         }
     }
 }
@@ -221,9 +292,13 @@ pub fn hit(screen: Rect, app: &App, x: u16, y: u16) -> Option<usize> {
     if rect.width < 3 || rect.height < 4 {
         return None;
     }
-    let (offset, capacity) = viewport(p.cursor, rect.height, 3);
+    let extra = u16::from(p.kind == Kind::CommandPalette);
+    if rect.height < 4 + extra {
+        return None;
+    }
+    let (offset, capacity) = viewport(p.cursor, rect.height, 3 + extra);
     let pos = Position::new(x, y);
-    let rows = Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 3);
+    let rows = Rect::new(rect.x + 1, rect.y + 1 + extra, rect.width - 2, rect.height - 3 - extra);
     if !rows.contains(pos) {
         return None;
     }
@@ -240,7 +315,23 @@ pub(super) fn draw(f: &mut Frame, app: &App, p: &Palette) {
     if r.width < 3 || r.height < 4 {
         return;
     }
-    let (offset, capacity) = viewport(picker.cursor, r.height, 3);
+    let extra = u16::from(picker.kind == Kind::CommandPalette);
+    if r.height < 4 + extra {
+        return;
+    }
+    if extra > 0 {
+        f.render_widget(
+            Paragraph::new(format!("Search: {}▏", super::safe(&picker.query))).style(p.selected),
+            Rect::new(r.x + 1, r.y + 1, r.width - 2, 1),
+        );
+        if picker.options.is_empty() {
+            f.render_widget(
+                Paragraph::new("No matching commands").style(p.dim),
+                Rect::new(r.x + 1, r.y + 2, r.width - 2, 1),
+            );
+        }
+    }
+    let (offset, capacity) = viewport(picker.cursor, r.height, 3 + extra);
     for (n, (i, value)) in picker
         .options
         .iter()
@@ -250,7 +341,7 @@ pub(super) fn draw(f: &mut Frame, app: &App, p: &Palette) {
         .enumerate()
     {
         let selected = i == picker.cursor;
-        let row = Rect::new(r.x + 1, r.y + 1 + n as u16, r.width - 2, 1);
+        let row = Rect::new(r.x + 1, r.y + 1 + extra + n as u16, r.width - 2, 1);
         f.render_widget(
             Paragraph::new(format!(
                 "{} {}",
@@ -269,4 +360,18 @@ pub(super) fn draw(f: &mut Frame, app: &App, p: &Palette) {
         Paragraph::new(Line::styled(" Click / Enter select · Esc cancel", p.dim)),
         Rect::new(r.x + 1, r.bottom() - 2, r.width - 2, 1),
     );
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+    #[test]
+    fn search_is_case_insensitive_and_all_words_match() {
+        assert_eq!(palette_matches("API provider"), vec!["Settings: Providers / API keys"]);
+        assert_eq!(palette_matches("NEW project"), vec!["Create new project…"]);
+        assert!(palette_matches("nonexistent").is_empty());
+        for action in PaletteAction::ALL {
+            assert_eq!(PaletteAction::from_label(action.label()), Some(*action));
+        }
+    }
 }
