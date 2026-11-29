@@ -40,6 +40,14 @@ fn append_tagline(first: &mut Vec<Span<'_>>, width: u16, style: ratatui::style::
     }
 }
 
+pub(super) fn new_project_button(area: Rect) -> Option<Rect> {
+    if area.height < 2 || area.width < 20 {
+        return None;
+    }
+    let width = if area.width >= 60 { 15 } else { 3 };
+    Some(Rect::new(area.right() - width, area.y + 1, width, 1))
+}
+
 pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let mut first = vec![
         Span::styled(format!(" {} LLAMANCER ", p.icon(Icon::Brand)), p.brand),
@@ -92,9 +100,21 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         ));
     }
     frame.render_widget(
-        Paragraph::new(vec![Line::from(first), Line::from(second)]).style(p.base),
-        area,
+        Paragraph::new(Line::from(first)).style(p.base),
+        Rect::new(area.x, area.y, area.width, area.height.min(1)),
     );
+    if area.height >= 2 {
+        let button = new_project_button(area);
+        let width = button.map_or(area.width, |b| b.x - area.x);
+        frame.render_widget(
+            Paragraph::new(Line::from(second)).style(p.base),
+            Rect::new(area.x, area.y + 1, width, 1),
+        );
+        if let Some(button) = button {
+            let label = if button.width > 3 { "+ New project" } else { "+" };
+            frame.render_widget(Paragraph::new(label).centered().style(p.brand), button);
+        }
+    }
 }
 pub fn tab(frame: &mut Frame, area: Rect, index: usize, app: &App, p: &Palette) {
     let icons = [
