@@ -98,6 +98,8 @@ pub enum State {
     Complete,
     Failed,
     Quarantined,
+    Purging,
+    Purged,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Item {
@@ -216,6 +218,12 @@ struct Destination {
 }
 impl Destination {
     fn open(item: &Item) -> io::Result<Self> {
+        Self::open_impl(item, true)
+    }
+    fn open_existing(item: &Item) -> io::Result<Self> {
+        Self::open_impl(item, false)
+    }
+    fn open_impl(item: &Item, create: bool) -> io::Result<Self> {
         huggingface::validate(&item.file)?;
         let mut visible = item.root.clone();
         let mut parent = open_root(&visible, item.root_identity.as_ref())?;
@@ -229,10 +237,12 @@ impl Destination {
         parts.extend(name);
         for part in parts {
             let next = Self::fd_path(&parent).join(part);
-            match fs::create_dir(&next) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
+            if create {
+                match fs::create_dir(&next) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
             }
             parent = Self::open_directory(&next)?;
             visible.push(part);
@@ -1241,6 +1251,7 @@ pub struct Controller {
     pub path: PathBuf,
     active: Option<(usize, Job<Option<Receipt>>, Arc<AtomicU64>)>,
     mutation: Option<Job<()>>,
+    purge_indices: Option<Vec<usize>>,
     audit: Option<Job<AuditResults>>,
     audit_progress: Arc<std::sync::Mutex<AuditProgress>>,
     pub last_audit: Option<AuditSummary>,
@@ -1260,6 +1271,7 @@ impl Controller {
             path,
             active: None,
             mutation: None,
+            purge_indices: None,
             audit: None,
             audit_progress: Default::default(),
             last_audit: None,
@@ -1342,6 +1354,10 @@ impl Controller {
                 } else {
                     "Downloading"
                 }
+            } else if has(State::Purging) {
+                "Purge pending"
+            } else if g.indices.iter().all(|&i| self.queue.items[i].state == State::Purged) {
+                "Purged"
             } else if g
                 .indices
                 .iter()
@@ -1371,12 +1387,12 @@ impl Controller {
         groups
     }
     fn terminal_history(&self, g: &BundleView) -> bool {
-        matches!(g.state, "Complete" | "Failed")
+        matches!(g.state, "Complete" | "Failed" | "Purged")
             && g.active.is_none()
             && g.indices.iter().all(|&i| {
                 let item = &self.queue.items[i];
                 item.integrity_error.is_none()
-                    && matches!(item.state, State::Complete | State::Failed)
+                    && matches!(item.state, State::Complete | State::Failed | State::Purged)
             })
     }
     fn hidden(&self, g: &BundleView) -> bool {
@@ -1478,9 +1494,9 @@ impl Controller {
         }
         if g.indices
             .iter()
-            .any(|&i| self.queue.items[i].state == State::Quarantined)
+            .any(|&i| matches!(self.queue.items[i].state, State::Quarantined | State::Purging))
         {
-            return Err(io::Error::other("Restore quarantined model first"));
+            return Err(io::Error::other("Restore quarantined model or finish pending purge first"));
         }
         if fresh
             && !g
@@ -1709,7 +1725,7 @@ impl Controller {
                 }
                 continue;
             }
-            if item.state == State::Quarantined || item.receipt.is_some() {
+            if matches!(item.state, State::Quarantined | State::Purging) || item.receipt.is_some() {
                 return Err(io::Error::other(
                     "Restore quarantined or previously published files first",
                 ));
@@ -1994,6 +2010,8 @@ impl Controller {
         self.progress(index).or({
             if matches!(item.state, State::Complete | State::Quarantined) {
                 Some(item.file.size)
+            } else if item.state == State::Purged {
+                Some(0)
             } else {
                 item.last_bytes
             }
@@ -2114,7 +2132,7 @@ impl Controller {
             .get(index)
             .ok_or_else(|| io::Error::other("Select a queued file"))?
             .clone();
-        if matches!(item.state, State::Complete | State::Quarantined) {
+        if matches!(item.state, State::Complete | State::Quarantined | State::Purging) {
             return Err(io::Error::other(
                 "File is complete or quarantined; restore it instead",
             ));
@@ -2314,6 +2332,68 @@ impl Controller {
         }
         result
     }
+    /// Do not fall back to a hidden raw queue cursor when the UI shows a different bundle.
+    pub fn select_visible_mutation(&mut self) -> io::Result<()> {
+        let groups = self.bundles();
+        let selected = groups.get(self.bundle_cursor(&groups))
+            .ok_or_else(|| io::Error::other("Select a visible downloaded model"))?;
+        self.cursor = selected.indices[0];
+        Ok(())
+    }
+
+    pub fn purge_targets(&self) -> io::Result<Vec<usize>> {
+        let indices = self.quarantine_targets()?;
+        if indices.is_empty() || indices.iter().any(|&i| {
+            let item = &self.queue.items[i];
+            !matches!(item.state, State::Quarantined | State::Purging)
+                || item.root_identity.is_none() || item.integrity_error.is_some()
+        }) {
+            return Err(io::Error::other("Only verified quarantined bundles with pinned roots can be purged"));
+        }
+        Ok(indices)
+    }
+
+    pub fn purge(&mut self, endpoint: &str) -> io::Result<()> {
+        if self.busy() {
+            return Err(io::Error::other("Wait for active transfer or mutation"));
+        }
+        let indices = self.purge_targets()?;
+        let old = self.queue.items.clone();
+        for &i in &indices {
+            self.queue.items[i].state = State::Purging;
+            self.queue.items[i].history_hidden = false;
+        }
+        if let Err(error) = self.queue.save(&self.path) {
+            self.queue.items = old;
+            return Err(error);
+        }
+        let items = indices.iter().map(|&i| self.queue.items[i].clone()).collect();
+        let endpoint = endpoint.to_owned();
+        self.run_queue = false;
+        self.resume_parts.clear();
+        self.mutation = Some(Job::start(move |cancel| quarantine::purge_items(items, &endpoint, &cancel))?);
+        self.purge_indices = Some(indices);
+        self.status = "Verifying quarantine before permanent deletion…".into();
+        Ok(())
+    }
+
+    fn finish_purge(&mut self, indices: &[usize]) -> io::Result<()> {
+        let old = self.queue.items.clone();
+        for &i in indices {
+            let item = &mut self.queue.items[i];
+            item.state = State::Purged;
+            item.receipt = None;
+            item.completed_at = None;
+            item.last_bytes = None;
+            item.error = None;
+        }
+        if let Err(error) = self.queue.save(&self.path) {
+            self.queue.items = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn quarantine(&mut self, restore: bool, endpoint: &str) -> io::Result<()> {
         if self.busy() {
             return Err(io::Error::other("Wait for the active download or mutation"));
@@ -2358,8 +2438,14 @@ impl Controller {
             self.finish_audit(results)?;
         }
         if let Some(job) = self.mutation.take() {
-            job.finish();
-            self.reconcile_mutation()?;
+            let result = job.finish_result();
+            if let Some(indices) = self.purge_indices.take() {
+                if result.is_ok() {
+                    self.finish_purge(&indices)?;
+                }
+            } else {
+                self.reconcile_mutation()?;
+            }
         }
         if let Some((index, job, progress)) = self.active.take() {
             self.queue.items[index].state = match job.finish_result() {
@@ -2398,6 +2484,13 @@ impl Controller {
             if let Some(result) = job.poll() {
                 if let Some(job) = self.mutation.take() {
                     job.finish();
+                }
+                if let Some(indices) = self.purge_indices.take() {
+                    self.status = match result.and_then(|_| self.finish_purge(&indices)) {
+                        Ok(()) => "Quarantine paths removed; physical bytes freed not measured".into(),
+                        Err(e) => format!("Purge pending: {e}; explicitly retry D to finish"),
+                    };
+                    return;
                 }
                 self.status = match result {
                     Ok(()) => "Quarantine operation complete; rescan Library".into(),
