@@ -536,7 +536,13 @@ pub fn remove(root: &Path, asset: Asset, selected: &str) -> io::Result<()> {
 /// Match only an existing receipt-backed catalog installation, never an
 /// arbitrary externally configured path or symlink alias.
 pub fn installed_asset(root: &Path, binary: &str) -> Option<Asset> {
-    RELEASES.iter().flat_map(|release| Kind::ALL.into_iter().filter_map(|kind| catalog_version(kind, release)))
+    RELEASES
+        .iter()
+        .flat_map(|release| {
+            Kind::ALL
+                .into_iter()
+                .filter_map(|kind| catalog_version(kind, release))
+        })
         .find(|asset| asset.binary(root).to_str() == Some(binary) && asset.installed(root))
 }
 
