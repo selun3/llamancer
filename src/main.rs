@@ -486,6 +486,7 @@ fn main() -> io::Result<()> {
                             || runtime.app.backend_open
                             || runtime.app.show_invalid
                             || runtime.app.projects.is_some()
+                            || runtime.app.new_project.is_some()
                             || runtime.app.download_destination.is_some()
                             || runtime.app.setup_open
                             || runtime.app.launch_menu.is_some()
@@ -495,7 +496,36 @@ fn main() -> io::Result<()> {
                     let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
                     match mouse.kind {
                         MouseEventKind::Down(MouseButton::Left) => {
-                            if runtime.app.picker.is_some() {
+                            if runtime.app.new_project.is_some() {
+                                if let Some(key) =
+                                    ui::new_project_dialog_hit(area, mouse.column, mouse.row)
+                                {
+                                    let effect = runtime.handle_key(event::KeyEvent::new(
+                                        key,
+                                        event::KeyModifiers::NONE,
+                                    ));
+                                    apply_effect(
+                                        &mut runtime,
+                                        &mut terminal,
+                                        &stop,
+                                        effect,
+                                        &mut agent_windows,
+                                    );
+                                }
+                                last_click = None;
+                            } else if !runtime.modal()
+                                && ui::new_project_header_hit(area, mouse.column, mouse.row)
+                            {
+                                let effect = runtime.open_new_project().map(|_| Effect::None);
+                                apply_effect(
+                                    &mut runtime,
+                                    &mut terminal,
+                                    &stop,
+                                    effect,
+                                    &mut agent_windows,
+                                );
+                                last_click = None;
+                            } else if runtime.app.picker.is_some() {
                                 if let Some(index) =
                                     ui::choices::hit(area, &runtime.app, mouse.column, mouse.row)
                                 {
