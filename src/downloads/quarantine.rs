@@ -1,5 +1,5 @@
 //! Recoverable removal of verified, Llamancer-published GGUF files only.
-//! Quarantine is a same-directory rename, never unlink or permanent deletion.
+//! Quarantine is reversible; permanent purge is a separate, explicitly confirmed operation.
 use super::{cancelled, same_inode, verify_file, Destination, Item, Receipt, State};
 use std::{
     ffi::CString,
@@ -40,6 +40,10 @@ fn path_state(path: &Path, receipt: &Receipt) -> io::Result<bool> {
     }
 }
 pub(super) fn reconcile(item: &mut Item) {
+    // A durable purge intent can only be completed by an explicit retry.
+    if matches!(item.state, State::Purging | State::Purged) {
+        return;
+    }
     let Some(receipt) = &item.receipt else { return };
     let Ok(path) = expected(item) else { return };
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
@@ -296,6 +300,9 @@ pub(super) fn move_items(
     let mut prepared = Vec::new();
     for item in items {
         cancelled(cancel)?;
+        if matches!(item.state, State::Purging | State::Purged) {
+            return Err(io::Error::other("Finish the pending permanent purge first"));
+        }
         let receipt = item
             .receipt
             .as_ref()
@@ -364,6 +371,83 @@ pub(super) fn move_items(
     }
     Ok(())
 }
+/// Only after a durable Purging intent has been saved for the entire bundle.
+/// No directory creation, no path traversal, no imported or shared files.
+/// An absent quarantine path on the pinned root is a resumable no-op; never
+/// infer released physical bytes from this operation.
+pub(super) fn purge_items(items: Vec<Item>, endpoint: &str, cancel: &AtomicBool) -> io::Result<()> {
+    let _listeners = idle_endpoint(endpoint)?;
+    let signal = BreakSignal::new()?;
+    let mut prepared = Vec::new();
+    for item in items {
+        cancelled(cancel)?;
+        if item.state != State::Purging || item.root_identity.is_none()
+            || item.integrity_error.is_some() || item.file.sha256.is_none()
+        {
+            return Err(io::Error::other("Purge requires durable intent and verified ownership"));
+        }
+        let receipt = item.receipt.as_ref()
+            .ok_or_else(|| io::Error::other("Missing ownership receipt"))?;
+        let destination = Destination::open_existing(&item)?;
+        let meta = destination.parent.metadata()?;
+        if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0 {
+            return Err(io::Error::other("Purge requires a user-owned, non-shared directory"));
+        }
+        let dir = Destination::fd_path(&destination.parent);
+        let source = quarantine_name(&destination.leaf);
+        if path_state(&dir.join(&destination.leaf), receipt)? {
+            return Err(io::Error::other("Original managed path still exists; quarantine first"));
+        }
+        if !path_state(&dir.join(&source), receipt)? {
+            // A previous explicitly confirmed attempt may have removed this shard.
+            destination.parent.sync_all()?;
+            continue;
+        }
+        let mut file = OpenOptions::new().read(true).write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(dir.join(&source))?;
+        let before = file.metadata()?;
+        if !receipt.matches(&before) {
+            return Err(io::Error::other("Quarantine receipt changed"));
+        }
+        verify_file(&mut file, &item, cancel)?;
+        prepared.push((destination, source, file, before, receipt.clone()));
+    }
+    let mut entries = Vec::new();
+    for (destination, source, file, before, receipt) in prepared {
+        cancelled(cancel)?;
+        reject_mappings(&before, &destination.visible.join(&source))?;
+        let lease = Lease::acquire(file)?;
+        let after = lease.0.metadata()?;
+        if !receipt.matches(&after) || before.ctime() != after.ctime()
+            || before.ctime_nsec() != after.ctime_nsec()
+        {
+            return Err(io::Error::other("Quarantined file changed during verification"));
+        }
+        reject_mappings(&after, &destination.visible.join(&source))?;
+        entries.push(Move { destination, source, target: String::new(), lease });
+    }
+    // Complete all checks before the first unlink. A crash may leave a partially
+    // purged bundle; the durable intent prevents automatic restore/redownload.
+    for entry in &entries {
+        entry.check(&signal)?;
+    }
+    for entry in &entries {
+        cancelled(cancel)?;
+        entry.check(&signal)?;
+        let original = entry.destination.path();
+        match fs::symlink_metadata(&original) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            _ => return Err(io::Error::other("Original path reappeared; purge refused")),
+        }
+        // Only remove the quarantine leaf relative to the pinned parent. As with
+        // quarantine, a malicious same-UID process is outside the trust boundary.
+        let source = Destination::fd_path(&entry.destination.parent).join(&entry.source);
+        fs::remove_file(source)?;
+        entry.destination.parent.sync_all()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,6 +481,31 @@ mod tests {
     }
     // Let the actual guard take a fresh ephemeral port when it binds.
     const EPHEMERAL_ENDPOINT: &str = "http://127.0.0.1:0";
+    #[test]
+    fn confirmed_purge_refuses_original_and_is_resumable() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut item, path) = fixture(root.path());
+        item.root_identity = Some(super::super::RootIdentity::from_metadata(&fs::metadata(root.path()).unwrap()));
+        item.state = State::Purging;
+        let cancel = AtomicBool::new(false);
+        assert!(purge_items(vec![item.clone()], EPHEMERAL_ENDPOINT, &cancel).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"abcdef");
+        item.state = State::Complete;
+        move_items(vec![item.clone()], false, EPHEMERAL_ENDPOINT, &cancel).unwrap();
+        item.state = State::Purging;
+        let trash = path.with_file_name(quarantine_name("model.gguf"));
+        let open = File::open(&trash).unwrap();
+        assert!(purge_items(vec![item.clone()], EPHEMERAL_ENDPOINT, &cancel).is_err());
+        drop(open);
+        assert!(trash.exists());
+        purge_items(vec![item.clone()], EPHEMERAL_ENDPOINT, &cancel).unwrap();
+        assert!(!trash.exists());
+        assert!(!path.exists());
+        purge_items(vec![item.clone()], EPHEMERAL_ENDPOINT, &cancel).unwrap();
+        reconcile(&mut item);
+        assert_eq!(item.state, State::Purging);
+    }
+
     #[test]
     fn refuses_unowned_open_and_conflicting_files() {
         let root = tempfile::tempdir().unwrap();
