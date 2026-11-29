@@ -770,7 +770,9 @@ fn hub_stage(item: &Item, cancel: &AtomicBool, progress: &AtomicU64) -> io::Resu
     // An explicit pinned repo/file, not arbitrary command text. Do not pass
     // tokens on the command line or retain output that could contain them.
     if !snapshot.is_file() {
-        let mut child = Command::new("hf")
+        let mut command = Command::new("hf");
+        crate::huggingface::configure_cli_auth(&mut command);
+        let mut child = command
             .args(["download", "--revision", &item.file.revision, "--cache-dir"])
             .arg(&cache)
             .arg("--quiet")
