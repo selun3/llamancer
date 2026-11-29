@@ -27,6 +27,19 @@ fn chip<'a>(p: &Palette, icon: Icon, label: &str, value: impl Into<String>) -> V
         Span::raw(" "),
     ]
 }
+const TAGLINE: &str = "Summon your models.";
+
+fn append_tagline(first: &mut Vec<Span<'_>>, width: u16, style: ratatui::style::Style) {
+    let used: usize = first.iter().map(Span::width).sum();
+    let tagline_width = Span::raw(TAGLINE).width();
+    let width = usize::from(width);
+    // Leave a meaningful gap and drop the optional tagline before status text.
+    if width >= 84 && width.saturating_sub(used) >= tagline_width + 4 {
+        first.push(Span::raw(" ".repeat(width - used - tagline_width)));
+        first.push(Span::styled(TAGLINE, style));
+    }
+}
+
 pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let mut first = vec![
         Span::styled(format!(" {} LLAMANCER ", p.icon(Icon::Brand)), p.brand),
@@ -52,9 +65,7 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
             p.dim
         },
     ));
-    if area.width >= 84 {
-        first.push(Span::styled("Summon your models.", p.dim));
-    }
+    append_tagline(&mut first, area.width, p.dim);
     let project = app
         .config
         .project_dir
@@ -761,4 +772,33 @@ pub fn aside(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
             .block(p.panel(format!(" {title} "))),
         area,
     );
+}
+
+#[cfg(test)]
+mod tagline_tests {
+    use super::*;
+    use ratatui::style::Style;
+
+    #[test]
+    fn tagline_ends_at_right_edge() {
+        for width in [84, 100, 160] {
+            let mut spans = vec![Span::raw("LLAMANCER v1  local / idle")];
+            append_tagline(&mut spans, width, Style::default());
+            assert_eq!(
+                spans.iter().map(Span::width).sum::<usize>(),
+                usize::from(width)
+            );
+            assert_eq!(spans.last().unwrap().content.as_ref(), TAGLINE);
+        }
+    }
+
+    #[test]
+    fn narrow_or_busy_header_preserves_status() {
+        let mut narrow = vec![Span::raw("LLAMANCER")];
+        append_tagline(&mut narrow, 83, Style::default());
+        assert_eq!(narrow.len(), 1);
+        let mut crowded = vec![Span::raw("x".repeat(70))];
+        append_tagline(&mut crowded, 84, Style::default());
+        assert_eq!(crowded.len(), 1);
+    }
 }
