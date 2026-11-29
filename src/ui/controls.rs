@@ -38,6 +38,10 @@ fn visible(app: &App) -> bool {
 fn buttons(area: Rect, app: &App) -> Vec<Button> {
     use Command::{Key, Pick, SubmitSearch};
     use KeyCode::{Backspace, Char, Enter};
+    if app.quarantine_confirmation.is_some() {
+        let (body, _) = content_regions(regions(area)[2], app);
+        return movement_buttons(body, app.quarantine_confirmation == Some(true));
+    }
     if app.folder_browsing || (!visible(app) && !(app.projects.is_some() && app.picker.is_none())) {
         return vec![];
     }
@@ -81,6 +85,7 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                         },
                     ),
                 ),
+                ("Remove model".into(), Key(Char('t'))),
                 ("Inspect".into(), Key(Char('j'))),
                 ("Profile".into(), Key(Char('p'))),
                 ("Refresh".into(), Key(Char('r'))),
@@ -94,6 +99,7 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                     Key(Char('v')),
                 ),
                 ("Star model".into(), Key(Char('f'))),
+                ("Hide model".into(), Key(Char('h'))),
             ],
         ),
         0 => (
@@ -313,6 +319,7 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                 "Unload model" => "Unload".into(),
                 "Load model" => "Load".into(),
                 "Back to models" => "Back".into(),
+                "Remove model" => "Remove".into(),
                 "Next page" => "Next".into(),
                 "Verify SHA-256" => "Verify".into(),
                 "Browse folder" => "Browse".into(),
@@ -345,6 +352,28 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
     }
     out
 }
+fn movement_buttons(body: Rect, restore: bool) -> Vec<Button> {
+    if body.width < 32 || body.height < 8 {
+        return Vec::new();
+    }
+    let y = body.bottom().saturating_sub(2);
+    let x = body.x.saturating_add(1);
+    vec![
+        Button {
+            rect: Rect::new(x, y, 12, 1),
+            label: "Cancel".into(),
+            command: Command::Key(KeyCode::Char('n')),
+            primary: true,
+        },
+        Button {
+            rect: Rect::new(x + 13, y, 17, 1),
+            label: if restore { "Restore" } else { "Quarantine" }.into(),
+            command: Command::Key(KeyCode::Char('y')),
+            primary: false,
+        },
+    ]
+}
+
 pub fn hit(area: Rect, app: &App, x: u16, y: u16) -> Option<Command> {
     buttons(area, app)
         .iter()
@@ -372,5 +401,28 @@ pub(super) fn draw(f: &mut Frame, app: &App, p: &Palette) {
             Paragraph::new(format!("  {}  ", b.label)).style(style),
             b.rect,
         );
+    }
+}
+
+#[cfg(test)]
+mod movement_tests {
+    use super::*;
+
+    #[test]
+    fn movement_buttons_are_explicit_and_cancel_is_primary() {
+        let rect = Rect::new(0, 0, 80, 20);
+        for restore in [false, true] {
+            let buttons = movement_buttons(rect, restore);
+            assert_eq!(buttons.len(), 2);
+            assert!(buttons[0].primary);
+            assert_eq!(buttons[0].command, Command::Key(KeyCode::Char('n')));
+            assert_eq!(buttons[1].command, Command::Key(KeyCode::Char('y')));
+            assert_eq!(
+                buttons[1].label,
+                if restore { "Restore" } else { "Quarantine" }
+            );
+            assert!(buttons[0].rect.right() < buttons[1].rect.x);
+        }
+        assert!(movement_buttons(Rect::new(0, 0, 20, 6), false).is_empty());
     }
 }

@@ -275,11 +275,34 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
         lines.extend(app.backend_status.lines().map(super::safe));
         ("Backend Manager", lines.join("\n"))
     } else if let Some(restore) = app.quarantine_confirmation {
-        let mut lines=vec![if restore{"Restore all selected managed shards?"}else{"Quarantine all selected managed shards?"}.into(),"Stop all external inference first. Files are renamed, never deleted; disk space is retained.".into(),"y confirm | n/Esc cancel".into()];
+        let mut lines = vec![
+            if restore {
+                "Restore all selected managed shards?"
+            } else {
+                "Remove model from Library by moving it into quarantine?"
+            }
+            .into(),
+            "Stop external inference first. Reversible rename only; no disk space freed.".into(),
+            "y confirm | n/Esc cancel".into(),
+        ];
         if let Some(d) = &app.downloads {
             if let Ok(indices) = d.quarantine_targets() {
+                let bytes = indices.iter().fold(0u64, |sum, &index| {
+                    sum.saturating_add(d.queue.items[index].file.size)
+                });
+                lines.push(format!(
+                    "{} shards · {:.2} GiB retained",
+                    indices.len(),
+                    bytes as f64 / 1073741824.0
+                ));
                 for index in indices {
-                    lines.push(super::safe(&d.queue.items[index].file.name));
+                    let item = &d.queue.items[index];
+                    let path = item
+                        .root
+                        .join(&item.file.repo)
+                        .join(&item.file.revision)
+                        .join(&item.file.name);
+                    lines.push(super::safe(&path.to_string_lossy()));
                 }
             }
         }
