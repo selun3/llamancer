@@ -1,7 +1,7 @@
 //! Responsive library table and inspector.
 use crate::{
     app::App,
-    models::library::{identity, quantization},
+    models::library::{identity, quantization, variant_markers},
     ui::{safe, Palette},
 };
 use ratatui::{
@@ -225,10 +225,17 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
                 } else {
                     p.base
                 };
+                let markers = variant_markers(group);
+                let marker = if markers.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}] ", markers.join("/"))
+                };
                 let name = format!(
-                    "{}{} {}",
+                    "{}{} {}{}",
                     if i == cursor { ">" } else { " " },
                     if fav { "★" } else { " " },
+                    marker,
                     safe(&group.name)
                 );
                 let cells = if list.width >= 55 {
@@ -333,6 +340,22 @@ fn inspector_widget(app: &App, p: &Palette, expanded: bool) -> Paragraph<'static
         lines.push(Line::raw(""));
         lines.push(section("MODEL"));
         lines.push(field("Name", value(&m.name)));
+        lines.push(field("Author", value(&m.author)));
+        let markers = variant_markers(group);
+        lines.push(field(
+            "Variant marker",
+            if markers.is_empty() {
+                "unknown".into()
+            } else {
+                markers.join(" / ")
+            },
+        ));
+        if let Some(finetune) = &m.finetune {
+            lines.push(field("Fine-tune", safe(finetune)));
+        }
+        if let Some(repo) = &m.repo_url {
+            lines.push(field("Embedded repo", safe(repo)));
+        }
         lines.push(field("Architecture", value(&m.architecture)));
         lines.push(field("Context", n(m.context)));
         lines.push(field("Layers", n(m.layers)));
@@ -399,6 +422,21 @@ fn inspector_widget(app: &App, p: &Palette, expanded: bool) -> Paragraph<'static
             p.dim,
         ));
         if expanded {
+            lines.push(Line::raw(""));
+            lines.push(section("PUBLISHER METADATA"));
+            lines.push(Line::raw(
+                m.description
+                    .as_deref()
+                    .map(safe)
+                    .unwrap_or_else(|| "Description unavailable".into()),
+            ));
+            if !m.tags.is_empty() {
+                lines.push(field("Tags", safe(&m.tags.join(", "))));
+            }
+            lines.push(Line::styled(
+                "Variant markers are names/tags, not verified model behavior.",
+                p.dim,
+            ));
             lines.push(Line::raw(""));
             lines.push(section("FILES"));
             lines.extend(
