@@ -1,6 +1,7 @@
 """Opt-in real OpenCode V2 smoke; run only inside an isolated network namespace."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import secrets
@@ -14,7 +15,10 @@ from harness_fixture import Fixture, Server, MODEL, TOOL_ID
 
 class OpenCodeFixture(Fixture):
     def reply(self, messages, tools, streaming):
-        if self.server.mode == "text":
+        if self.server.mode in {"text", "resume"}:
+            if self.server.mode == "resume" and self.server.first_prompt in json.dumps(messages):
+                if self.server.next_prompt in json.dumps(messages):
+                    self.server.observed = True
             return super().reply(messages, tools, streaming)
         if self.headers.get("Authorization") != f"Bearer {self.server.token}":
             raise ValueError("Missing isolated fixture bearer")
@@ -77,16 +81,20 @@ def main():
         token = "fixture-" + secrets.token_hex(16)
         with Server(("127.0.0.1", 0), OpenCodeFixture) as server:
             server.source, server.marker, server.token = source, marker, token
+            server.first_prompt = "Synthetic first turn " + secrets.token_hex(8)
+            server.next_prompt = "Synthetic continuation " + secrets.token_hex(8)
+            session_id = None
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
                 endpoint = f"http://127.0.0.1:{server.server_port}/v1"
                 path = config / "opencode.json"
-                for mode in ("text", "read", "deny"):
+                for mode in ("text", "resume", "read", "deny"):
                     server.mode, server.observed = mode, False
-                    run_env = {**env, "LLAMANCER_API_KEY": token} if mode != "text" else env
+                    tool_mode = mode in {"read", "deny"}
+                    run_env = {**env, "LLAMANCER_API_KEY": token} if tool_mode else env
                     raw = subprocess.check_output(
-                        [str(generator), version, endpoint, MODEL, "text" if mode == "text" else "read"],
+                        [str(generator), version, endpoint, MODEL, "read" if tool_mode else "text"],
                         cwd=project, env=run_env, text=True, timeout=10)
                     candidate = json.loads(raw)
                     candidate["update"] = "disable"
@@ -103,9 +111,16 @@ def main():
                         ]
                     path.write_text(json.dumps(candidate), encoding="utf-8")
                     path.chmod(0o600)
-                    prompt = "Return FIXTURE_OK only." if mode == "text" else "Read fixture.txt once."
-                    result = subprocess.run([str(cli), "run", "--standalone", "--model",
-                                             "llamancer-local/selected", prompt],
+                    command = [str(cli), "run", "--standalone", "--model",
+                               "llamancer-local/selected"]
+                    prompt = "Read fixture.txt once."
+                    if mode == "text":
+                        command += ["--format", "json"]
+                        prompt = server.first_prompt
+                    elif mode == "resume":
+                        command += ["--session", session_id]
+                        prompt = server.next_prompt
+                    result = subprocess.run([*command, prompt],
                                             cwd=project, env=run_env, text=True, timeout=75,
                                             capture_output=True)
                     if (result.returncode != 0 or "FIXTURE_OK" not in result.stdout
@@ -113,6 +128,11 @@ def main():
                         output = (result.stdout + "\n" + result.stderr).replace(token, "[redacted]")
                         print(f"OpenCode {mode} fixture failed: {result.returncode}", output[-4000:])
                         raise SystemExit(1)
+                    if mode == "text":
+                        sessions = set(re.findall(r'"sessionID"\s*:\s*"(ses_[a-zA-Z0-9]+)"', result.stdout))
+                        if len(sessions) != 1:
+                            raise SystemExit("Expected the executable to report one session ID")
+                        session_id = sessions.pop()
                     print(f"Pinned OpenCode {version} passed the loopback {mode} fixture")
             finally:
                 server.shutdown()
