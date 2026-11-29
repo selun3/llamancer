@@ -1977,6 +1977,9 @@ impl Runtime {
                         .as_mut()
                         .ok_or_else(|| io::Error::other("Queue unavailable"))?;
                     if self.app.purge_confirmation {
+                        if self.app.config.uses_projector(&downloads.purge_paths()?) {
+                            return Err(io::Error::other("A saved model or project references this projector; remove the dependency first"));
+                        }
                         downloads.purge(&self.app.config.endpoint)?;
                     } else {
                         downloads.quarantine(restore, &self.app.config.endpoint)?;
@@ -2794,7 +2797,9 @@ impl Runtime {
                 .ok_or_else(|| io::Error::other("Queue unavailable"))?;
             d.select_visible_mutation()?;
             if key == KeyCode::Char('D') {
-                d.purge_targets()?;
+                if self.app.config.uses_projector(&d.purge_paths()?) {
+                    return Err(io::Error::other("A saved model or project references this projector; remove the dependency first"));
+                }
                 self.app.purge_confirmation = true;
                 self.app.quarantine_confirmation = Some(false);
             } else {
