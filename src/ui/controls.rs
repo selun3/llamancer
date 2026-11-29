@@ -258,16 +258,23 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
         ),
         4 => (
             1,
-            ["Storage", "Inference", "Agent", "Providers", "Workspace", "Appearance"]
-                .iter()
-                .map(|category| {
-                    let i = crate::settings::Field::ALL
-                        .iter()
-                        .position(|f| f.category() == *category)
-                        .unwrap_or(0);
-                    ((*category).to_string(), Command::SelectSetting(i))
-                })
-                .collect(),
+            [
+                "Storage",
+                "Inference",
+                "Agent",
+                "Providers",
+                "Workspace",
+                "Appearance",
+            ]
+            .iter()
+            .map(|category| {
+                let i = crate::settings::Field::ALL
+                    .iter()
+                    .position(|f| f.category() == *category)
+                    .unwrap_or(0);
+                ((*category).to_string(), Command::SelectSetting(i))
+            })
+            .collect(),
         ),
         _ => return vec![],
     };
