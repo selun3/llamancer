@@ -154,7 +154,8 @@ impl Config {
     pub fn select_backend(&mut self, binary: String, device: String, previous_verified: bool) {
         if self.server_binary != binary || self.device != device {
             self.previous_backend = previous_verified.then(|| BackendSelection {
-                binary: self.server_binary.clone(), device: self.device.clone(),
+                binary: self.server_binary.clone(),
+                device: self.device.clone(),
             });
             self.server_binary = binary;
             self.device = device;
