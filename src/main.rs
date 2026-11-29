@@ -457,7 +457,7 @@ fn main() -> io::Result<()> {
             }
             let wants_paste =
                 runtime.app.edit.as_ref().is_some_and(|(field, _)| {
-                    *field == llamancer::settings::Field::HuggingFaceToken
+                    field.secret()
                 });
             if wants_paste != credential_paste {
                 if wants_paste {
