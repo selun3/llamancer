@@ -429,6 +429,7 @@ mod tests {
                 backend: "llama-server".into(),
                 device: "auto".into(),
                 harness: None,
+                ready_at: None,
                 profile,
             },
         );
