@@ -397,7 +397,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
             format!(
                 "{}\n\n{}▏\n\n{}\n\nEnter: save   Esc: cancel",
                 field.label(),
-                if *field == crate::settings::Field::HuggingFaceToken {
+                if field.secret() {
                     if draft == "none" {
                         "Remove saved Llamancer token".into()
                     } else {
@@ -681,6 +681,15 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                                     } else {
                                         crate::huggingface::token_status().into()
                                     }
+                                } else if let crate::settings::Field::ProviderToken(provider) =
+                                    field
+                                {
+                                    crate::config::config_dir()
+                                        .ok()
+                                        .map_or("Configuration unavailable", |root| {
+                                            crate::agents::credentials::status(&root, provider)
+                                        })
+                                        .into()
                                 } else {
                                     field.initial(&app.config)
                                 };
@@ -712,6 +721,7 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                         "Workspace"=>lines.push("Workspace = parent directory. Active project = exact agent working directory.".into()),
                         "Inference"=>lines.push("Use Backend Manager to install or select llama.cpp. Managed inference binds only to loopback.".into()),
                         "Agent"=>lines.push("New-window opens an independent Kitty window. Close it to release agent-owned inference.".into()),
+                        "Providers"=>lines.push("Keys are private; cloud execution remains disabled until explicitly configured and supported.".into()),
                         _=>lines.push("Select Theme or Icons to preview available values.".into()),
                     }
                     lines.push("Enter or double-click a field to edit. Changes are saved after validation.".into());

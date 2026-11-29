@@ -2349,6 +2349,19 @@ impl Runtime {
                 }
             }
             KeyCode::Enter => {
+                if let Field::ProviderToken(provider) = *field {
+                    if input.trim() == "none" {
+                        crate::agents::credentials::remove(&self.root, provider)?;
+                        self.app.notice =
+                            "Saved provider key removed; external credentials unchanged".into();
+                    } else {
+                        crate::agents::credentials::save(&self.root, provider, input)?;
+                        self.app.notice =
+                            "Provider key saved privately (not connection-tested)".into();
+                    }
+                    self.app.edit = None;
+                    return Ok(());
+                }
                 if *field == Field::HuggingFaceToken {
                     // Avoid rotating credentials during active transfers or discovery.
                     if self.app.hub_connection_busy
