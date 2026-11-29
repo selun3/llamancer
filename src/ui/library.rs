@@ -346,7 +346,7 @@ fn inspector_widget(app: &App, p: &Palette, expanded: bool) -> Paragraph<'static
             timestamp
                 .zip(crate::models::library::now())
                 .map(|(then, now)| {
-                    let seconds = now.saturating_sub(then)
+                    let seconds = now.saturating_sub(then);
                     if seconds < 60 {
                         "just now".to_owned()
                     } else if seconds < 3600 {
