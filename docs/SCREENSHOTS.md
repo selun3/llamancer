@@ -1,5 +1,18 @@
 # Screenshot gallery — model-first workflow
 
+## Published v0.2.0 on Andromeda
+
+These captures are rendered from actual Kitty terminal buffers of the published build. The mouse and keyboard checks used a temporary configuration, a synthetic failed partial and a checksum-pinned public GGUF download.
+
+| Screen | Capture |
+| --- | --- |
+| Default agent picker | ![Available launch options](../assets/screenshots/v020-agent-picker.png) |
+| Fresh retry | ![Confirmation for preserving the old partial and retrying](../assets/screenshots/v020-retry-partial.png) |
+| Backend check | ![Backend Manager showing reviewed and newer upstream builds](../assets/screenshots/v020-upstream.png) |
+| Compact command palette | ![Command palette after resizing the Kitty window](../assets/screenshots/v020-command-palette.png) |
+
+## Model-first workflow captures
+
 These seven images are rasterized from real Kitty terminal cell captures of the
 v0.2.0 candidate on Andromeda (CachyOS, KDE Wayland). The Dracula theme and optional Nerd Font
 icons are enabled. Public GGUF fixtures, a public Hugging Face repository,

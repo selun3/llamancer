@@ -23,25 +23,31 @@ Llamancer 0.2.0 adds project-scoped inference profiles, the command palette, run
 
 | Workspace | Current functionality |
 | --- | --- |
-| Library | Read-only GGUF indexing (including Hugging Face cache snapshot links), shard grouping, search, favorites, inspector, inference profiles, import, hide/restore recoverable managed-file quarantine and explicitly confirmed purge |
+| Library | Read-only GGUF indexing (including Hugging Face cache snapshot links), shard grouping, search, favorites, inspector, inference profiles, import, hide/restore, recoverable managed-file quarantine and explicitly confirmed purge |
 | Discover | Direct search, repository rankings, author/license/quantization filters, pinned revisions and complete variant selection |
 | Downloads | Unified multipart model queue, automatic sequential resumable transfers, bounded retry, throughput and ETA, explicit per-bundle storage, free-space checks, pinned destination identity, file locking and integrity validation |
 | Server | External attach, managed session, headless router supervisor, router presets, load/unload, logs, Web UI and btop |
-| Settings | XDG TOML preferences, Eight built-in/custom themes, optional Nerd Font icons, model roots, agent, backend/device, workspace root and active project |
+| Settings | XDG TOML preferences, eight built-in/custom themes, optional Nerd Font icons, model roots, agent, backend/device, workspace root and active project |
 
 ## Screenshots
 
-Real terminal captures of the v0.2.0 candidate on CachyOS with Kitty and KDE Wayland (default Dracula theme and optional Nerd Font icons). See the [illustrated user guide](docs/USAGE.md) for the full workflow.
+Terminal captures from Andromeda on CachyOS with Kitty and KDE Wayland, using the default Dracula theme and optional Nerd Font icons. The gallery labels captures from the release and the earlier candidate. See the [illustrated user guide](docs/USAGE.md) for the full workflow.
 
 ![Library: indexed models and metadata](assets/screenshots/workflow-library.png)
 
 ![Launch: project, context and configuration preview](assets/screenshots/workflow-launch.png)
 
-![Discover: grouped quantizations and auxiliary weights](assets/screenshots/workflow-discover.png)
+![Downloads: retry confirmation that preserves the failed partial](assets/screenshots/v020-retry-partial.png)
 
-![Downloads: verification and model-level transfer progress](assets/screenshots/workflow-downloads.png)
+![Command palette in a narrow Kitty window](assets/screenshots/v020-command-palette.png)
 
 [Full screenshot gallery](docs/SCREENSHOTS.md) includes workspace selection, active inference, settings and earlier theme examples.
+
+## Andromeda validation
+
+The published v0.2.0 build passed mouse and keyboard checks in an isolated Kitty window, including double-click to open a model, modal focus, cancellation, resize and the command palette. Clearing failed history retained the partial. A confirmed fresh retry kept the old bytes and published a new SHA-256-verified download. Backend Manager checked upstream releases, switched between reviewed CPU builds, rolled back from b12726 to b12721 and refused removal of a backend in use.
+
+The release's launch picker offers OMP, Pi, Pi native and custom commands. OpenCode V2, Hermes, Codex CLI, Claude Code, Goose, Aider and OpenClaw passed separate executable checks with synthetic data and loopback-only network access. Their launch entries remain disabled. Remote team execution remains pending, with team policy covered by simulated executor tests. [Validation details](docs/STATUS.md) · [Harness evidence](docs/HARNESS-COMPATIBILITY-SPIKE.md)
 
 ## Quick start
 
