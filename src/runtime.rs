@@ -210,8 +210,10 @@ impl Runtime {
                     }
                     Ok(BackendResult::Select(path, device)) => {
                         let mut next = self.app.config.clone();
-                        next.server_binary = path.to_string_lossy().into_owned();
-                        next.device = device;
+                        let previous_verified = self.app.backend_root.as_ref().is_some_and(|root| {
+                            backends::installed_asset(root, &next.server_binary).is_some()
+                        });
+                        next.select_backend(path.to_string_lossy().into_owned(), device, previous_verified);
                         match self.persist(next) {
                             Ok(()) => {
                                 "Backend selected. Return to Server or Library to start inference."
@@ -2149,7 +2151,7 @@ impl Runtime {
                     self.app.backend_cursor = (self.app.backend_cursor + 1) % Kind::ALL.len();
                     return Ok(());
                 }
-                KeyCode::Char(action @ ('i' | 'd' | 'b')) => {
+                KeyCode::Char(action @ ('i' | 'd' | 'b' | 'Z')) => {
                     self.app.backend_confirmation = Some(action);
                     return Ok(());
                 }
@@ -2179,17 +2181,21 @@ impl Runtime {
                 _ => return Ok(()),
             }
         };
-        let asset = backends::catalog_version(
-            Kind::ALL[self.app.backend_cursor],
-            backends::RELEASES[self.app.backend_version],
-        )
-        .ok_or_else(|| io::Error::other("No official asset for this architecture"))?;
         let root = self
             .app
             .backend_root
             .clone()
             .ok_or_else(|| io::Error::other("No backend storage directory"))?;
-        if matches!(action, 's' | 'd' | 'b')
+        let asset = if action == 'Z' {
+            let previous = self.app.config.previous_backend.as_ref()
+                .ok_or_else(|| io::Error::other("No previous verified backend recorded"))?;
+            backends::installed_asset(&root, &previous.binary)
+                .ok_or_else(|| io::Error::other("Previous backend is missing or no longer verified"))?
+        } else {
+            backends::catalog_version(Kind::ALL[self.app.backend_cursor], backends::RELEASES[self.app.backend_version])
+                .ok_or_else(|| io::Error::other("No official asset for this architecture"))?
+        };
+        if matches!(action, 's' | 'd' | 'b' | 'Z')
             && (self.app.server.polling()
                 || self.app.server.snapshot.is_some()
                 || self.mutation_active())
@@ -2233,7 +2239,7 @@ impl Runtime {
                     };
                     Ok(BackendResult::Message(message))
                 }
-                's' => {
+                's' | 'Z' => {
                     let output = backends::probe(&binary)?;
                     let device = backends::detected_device(asset.kind, &output)?;
                     Ok(BackendResult::Select(binary, device))
