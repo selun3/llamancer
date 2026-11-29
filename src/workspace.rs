@@ -39,12 +39,13 @@ pub fn select(root: &Path, candidate: &Path) -> io::Result<PathBuf> {
 
 /// Create a new visible direct child; never adopt an existing file or symlink.
 pub fn create(root: &Path, name: &str) -> io::Result<PathBuf> {
+    let contains_control = name.chars().any(char::is_control);
     let name = name.trim();
     if name.is_empty()
         || name.len() > 255
         || name.starts_with('.')
         || name.contains(['/', '\\'])
-        || name.chars().any(char::is_control)
+        || contains_control
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
