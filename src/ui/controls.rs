@@ -183,7 +183,9 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
                     );
                 }
             }
-            if !d.busy() && selected.is_some_and(|g| matches!(g.state, "Quarantined" | "Purge pending")) {
+            if !d.busy()
+                && selected.is_some_and(|g| matches!(g.state, "Quarantined" | "Purge pending"))
+            {
                 actions.insert(0, ("Purge forever".into(), Key(Char('D'))));
             }
             actions.push(("Discover".into(), Key(Char('2'))));
