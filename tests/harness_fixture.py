@@ -63,23 +63,11 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_json(400, {"error": {"message": "Invalid fixture request"}})
             return
 
-        replies = [m for m in messages if m.get("role") == "tool"]
-        if replies:
-            if not any(m.get("tool_call_id") == TOOL_ID for m in replies):
-                self.send_json(400, {"error": {"message": "Wrong tool call ID"}})
-                return
-            message = {"role": "assistant", "content": "FIXTURE_OK"}
-            finish = "stop"
-        elif any(isinstance(t, dict) and isinstance(t.get("function"), dict)
-                 and t["function"].get("name") == "fixture_echo" for t in tools):
-            message = {"role": "assistant", "content": None, "tool_calls": [
-                {"id": TOOL_ID, "type": "function", "function": {
-                    "name": "fixture_echo", "arguments": '{"value":"fixture"}'}}
-            ]}
-            finish = "tool_calls"
-        else:
-            message = {"role": "assistant", "content": "FIXTURE_OK"}
-            finish = "stop"
+        try:
+            message, finish = self.reply(messages, tools, data.get("stream") is True)
+        except ValueError as error:
+            self.send_json(400, {"error": {"message": str(error)}})
+            return
 
         base = {"id": "chatcmpl-fixture", "created": 0, "model": MODEL}
         if data.get("stream") is not True:
@@ -100,13 +88,35 @@ class Fixture(BaseHTTPRequestHandler):
         if finish == "tool_calls":
             tool = message["tool_calls"][0]
             chunk({"tool_calls": [{"index": 0, "id": tool["id"], "type": "function",
-                                   "function": {"name": "fixture_echo", "arguments": ""}}]})
-            for part in ('{"value":', '"fixture"}'):
+                                   "function": {"name": tool["function"]["name"], "arguments": ""}}]})
+            arguments = tool["function"]["arguments"]
+            middle = len(arguments) // 2
+            for part in (arguments[:middle], arguments[middle:]):
                 chunk({"tool_calls": [{"index": 0, "function": {"arguments": part}}]})
         else:
             chunk({"content": message["content"]})
         chunk({}, finish)
         self.wfile.write(b"data: [DONE]\n\n")
+
+
+    def reply(self, messages, tools, streaming):
+        replies = [m for m in messages if m.get("role") == "tool"]
+        if replies:
+            if not any(m.get("tool_call_id") == TOOL_ID for m in replies):
+                raise ValueError("Wrong tool call ID")
+            message = {"role": "assistant", "content": "FIXTURE_OK"}
+            finish = "stop"
+        elif any(isinstance(t, dict) and isinstance(t.get("function"), dict)
+                 and t["function"].get("name") == "fixture_echo" for t in tools):
+            message = {"role": "assistant", "content": None, "tool_calls": [
+                {"id": TOOL_ID, "type": "function", "function": {
+                    "name": "fixture_echo", "arguments": '{"value":"fixture"}'}}
+            ]}
+            finish = "tool_calls"
+        else:
+            message = {"role": "assistant", "content": "FIXTURE_OK"}
+            finish = "stop"
+        return message, finish
 
 
 class Server(ThreadingHTTPServer):

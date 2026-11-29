@@ -232,14 +232,21 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                     .get(p)
                     .map(|preference| {
                         format!(
-                            " · Last ready: {}",
+                            " · Last ready: {} · {} · {}",
                             super::safe(
                                 &preference
                                     .model
                                     .file_name()
                                     .unwrap_or_default()
                                     .to_string_lossy()
-                            )
+                            ),
+                            super::safe(
+                                &std::path::Path::new(&preference.backend)
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                            ),
+                            super::library::relative_activity(preference.ready_at)
                         )
                     })
                     .unwrap_or_default()
