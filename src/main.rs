@@ -455,9 +455,10 @@ fn main() -> io::Result<()> {
                     &runtime.theme,
                 );
             }
-            let wants_paste = runtime.app.edit.as_ref().is_some_and(|(field, _)| {
-                *field == llamancer::settings::Field::HuggingFaceToken
-            });
+            let wants_paste =
+                runtime.app.edit.as_ref().is_some_and(|(field, _)| {
+                    *field == llamancer::settings::Field::HuggingFaceToken
+                });
             if wants_paste != credential_paste {
                 if wants_paste {
                     execute!(io::stdout(), EnableBracketedPaste)?;
@@ -497,7 +498,8 @@ fn main() -> io::Result<()> {
                         {
                             *draft = value.to_owned();
                         } else {
-                            runtime.app.notice = "Paste one valid token; existing draft retained".into();
+                            runtime.app.notice =
+                                "Paste one valid token; existing draft retained".into();
                         }
                     }
                 }
