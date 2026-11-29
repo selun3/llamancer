@@ -97,7 +97,10 @@ pub(crate) fn cached_token(path: &std::path::Path) -> Option<String> {
     }
     valid_token(&text)
 }
-pub(crate) fn managed_directory(root: &std::path::Path, create: bool) -> io::Result<std::path::PathBuf> {
+pub(crate) fn managed_directory(
+    root: &std::path::Path,
+    create: bool,
+) -> io::Result<std::path::PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let dir = root.join("credentials");
     let root_meta = std::fs::symlink_metadata(root)?;
@@ -133,7 +136,11 @@ pub fn save_managed_token(root: &std::path::Path, value: &str) -> io::Result<()>
 }
 
 pub(crate) fn save_named_token(root: &std::path::Path, id: &str, value: &str) -> io::Result<()> {
-    if !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || id.is_empty() {
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || id.is_empty()
+    {
         return Err(io::Error::other("Invalid credential identifier"));
     }
     use std::io::Write;
@@ -162,7 +169,11 @@ pub fn remove_managed_token(root: &std::path::Path) -> io::Result<()> {
 }
 
 pub(crate) fn remove_named_token(root: &std::path::Path, id: &str) -> io::Result<()> {
-    if !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || id.is_empty() {
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || id.is_empty()
+    {
         return Err(io::Error::other("Invalid credential identifier"));
     }
     let dir = match managed_directory(root, false) {
