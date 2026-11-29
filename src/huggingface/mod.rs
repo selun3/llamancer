@@ -201,6 +201,7 @@ fn hub_token() -> Option<String> {
 pub fn configure_cli_auth(command: &mut std::process::Command) {
     if let Some(token) = hub_token() {
         command.env("HF_TOKEN", token);
+        command.env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "0");
     } else {
         command.env_remove("HF_TOKEN");
         command.env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1");
