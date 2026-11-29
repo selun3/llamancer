@@ -26,6 +26,12 @@ impl ProjectPreference {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendSelection {
+    pub binary: String,
+    pub device: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -43,6 +49,7 @@ pub struct Config {
     pub api_key_file: Option<PathBuf>,
     pub server_binary: String,
     pub device: String,
+    pub previous_backend: Option<BackendSelection>,
     pub custom_agent: String,
     pub custom_agent_args: Vec<String>,
     pub project_dir: Option<PathBuf>,
@@ -72,6 +79,7 @@ impl Default for Config {
             api_key_file: None,
             server_binary: "llama-server".into(),
             device: "auto".into(),
+            previous_backend: None,
             custom_agent: String::new(),
             custom_agent_args: Vec::new(),
             project_dir: None,
@@ -143,6 +151,16 @@ pub(crate) fn check_state_size(contents: &str) -> io::Result<()> {
 
 impl Config {
     /// Look up only the exact project; never inherit another project's record.
+    pub fn select_backend(&mut self, binary: String, device: String, previous_verified: bool) {
+        if self.server_binary != binary || self.device != device {
+            self.previous_backend = previous_verified.then(|| BackendSelection {
+                binary: self.server_binary.clone(), device: self.device.clone(),
+            });
+            self.server_binary = binary;
+            self.device = device;
+        }
+    }
+
     pub fn saved_project(&self, project: &Path) -> Option<&ProjectPreference> {
         self.project_preferences.get(project)
     }
