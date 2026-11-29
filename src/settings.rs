@@ -111,11 +111,16 @@ impl Field {
             Self::ApiKeyFile => "API key file",
             Self::HuggingFaceToken => "Hugging Face token",
             Self::ProviderToken(provider) => match provider {
-                Provider::OpenAi => "OpenAI API key", Provider::Anthropic => "Anthropic API key",
-                Provider::Gemini => "Gemini API key", Provider::DeepSeek => "DeepSeek API key",
-                Provider::Mistral => "Mistral API key", Provider::Xai => "xAI API key",
-                Provider::OpenRouter => "OpenRouter API key", Provider::Groq => "Groq API key",
-                Provider::Qwen => "Qwen Cloud API key", _ => "Unsupported API key",
+                Provider::OpenAi => "OpenAI API key",
+                Provider::Anthropic => "Anthropic API key",
+                Provider::Gemini => "Gemini API key",
+                Provider::DeepSeek => "DeepSeek API key",
+                Provider::Mistral => "Mistral API key",
+                Provider::Xai => "xAI API key",
+                Provider::OpenRouter => "OpenRouter API key",
+                Provider::Groq => "Groq API key",
+                Provider::Qwen => "Qwen Cloud API key",
+                _ => "Unsupported API key",
             },
             Self::ServerBinary => "llama-server executable",
             Self::Device => "GPU device",
@@ -249,7 +254,9 @@ pub fn apply(
     }
     let mut draft = config.clone();
     match field {
-        Field::HuggingFaceToken | Field::ProviderToken(_) => return Err(invalid("Use the private credential editor")),
+        Field::HuggingFaceToken | Field::ProviderToken(_) => {
+            return Err(invalid("Use the private credential editor"))
+        }
         Field::Theme => draft.theme = value.into(),
         Field::Icons => draft.icon_mode = value.parse()?,
         Field::Agent => {
