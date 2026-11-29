@@ -9,10 +9,13 @@ def main():
     binary,backend,model=(Path(v).resolve(strict=True) for v in sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="llamancer-visual-") as tmp:
         root=Path(tmp); cfg=root/"config/llamancer"; cfg.mkdir(parents=True)
+        workspace = root / "projects"
+        project = workspace / "fixture"
+        project.mkdir(parents=True)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
         endpoint=f"http://127.0.0.1:{port}"
-        (cfg/"config.toml").write_text(f"model_imports=[{json.dumps(str(model))}]\nserver_binary={json.dumps(str(backend))}\nendpoint={json.dumps(endpoint)}\ndevice=\"none\"\n")
+        (cfg/"config.toml").write_text(f"model_imports=[{json.dumps(str(model))}]\nserver_binary={json.dumps(str(backend))}\nendpoint={json.dumps(endpoint)}\ndevice=\"none\"\nworkspace_root={json.dumps(str(workspace))}\nproject_dir={json.dumps(str(project))}\n")
         m,s=pty.openpty();fcntl.ioctl(s,termios.TIOCSWINSZ,struct.pack("HHHH",36,120,0,0))
         p=subprocess.Popen([str(binary)],env=dict(os.environ,TERM="xterm-256color",XDG_CONFIG_HOME=str(cfg.parent),XDG_DATA_HOME=str(root/"data"),HF_HUB_DISABLE_IMPLICIT_TOKEN="1"),stdin=s,stdout=s,stderr=s)
         screen=Screen()
@@ -51,6 +54,10 @@ def main():
             click("Advanced settings");wait("OMP thinking:")
             click("Advanced settings");click("Run model only");check_context(4096)
             wait("Connected");wait("Stop server")
+            assert tomllib.loads((cfg/"config.toml").read_text())["project_preferences"][str(project)]["ready_at"] > 0
+            send(b"1");click("Reopen last model");wait("Launch model")
+            assert "fixture" in "\n".join("".join(row) for row in screen.rows)
+            send(b"\x1b");check_context(4096)
             # Click Library tab, reopen same model and change context without stopping manually.
             send(b"1");click("Run model");click("Presets");click("8192",last=True);wait("Context for this model: 8192")
             click("Run model only");check_context(8192)

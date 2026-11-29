@@ -342,35 +342,18 @@ fn inspector_widget(app: &App, p: &Palette, expanded: bool) -> Paragraph<'static
         lines.push(field("Name", value(&m.name)));
         lines.push(field("Author", value(&m.author)));
         let activity = app.config.model_activity.get(&identity(group));
-        let relative = |timestamp: Option<u64>| {
-            timestamp
-                .zip(crate::models::library::now())
-                .map(|(then, now)| {
-                    let seconds = now.saturating_sub(then);
-                    if seconds < 60 {
-                        "just now".to_owned()
-                    } else if seconds < 3600 {
-                        format!("{} min ago", seconds / 60)
-                    } else if seconds < 86400 {
-                        format!("{} h ago", seconds / 3600)
-                    } else {
-                        format!("{} d ago", seconds / 86400)
-                    }
-                })
-                .unwrap_or_else(|| "unknown".into())
-        };
         lines.push(field(
             "Last activity",
-            relative(activity.and_then(|a| a.latest())),
+            relative_activity(activity.and_then(|a| a.latest())),
         ));
         if expanded {
             lines.push(field(
                 "Last ready",
-                relative(activity.and_then(|a| a.last_ready)),
+                relative_activity(activity.and_then(|a| a.last_ready)),
             ));
             lines.push(field(
                 "Last download",
-                relative(activity.and_then(|a| a.last_download)),
+                relative_activity(activity.and_then(|a| a.last_download)),
             ));
         }
         let markers = variant_markers(group);
@@ -525,4 +508,22 @@ fn draw_inspector(frame: &mut Frame, area: Rect, app: &App, p: &Palette, expande
         0
     };
     frame.render_widget(widget.scroll((scroll, 0)), area);
+}
+
+pub(super) fn relative_activity(timestamp: Option<u64>) -> String {
+    timestamp
+        .zip(crate::models::library::now())
+        .map(|(then, now)| {
+            let seconds = now.saturating_sub(then);
+            if seconds < 60 {
+                "just now".to_owned()
+            } else if seconds < 3600 {
+                format!("{} min ago", seconds / 60)
+            } else if seconds < 86400 {
+                format!("{} h ago", seconds / 3600)
+            } else {
+                format!("{} d ago", seconds / 86400)
+            }
+        })
+        .unwrap_or_else(|| "unknown".into())
 }

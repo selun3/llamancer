@@ -5,6 +5,7 @@ import json
 import os
 import pty
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -77,7 +78,18 @@ def main():
             assert "y confirm" in current(), "Mouse wheel dismissed confirmation"
             key(b"n")
             wait("Cancelled")
+            # Reflow while the modal has focus, then use the relocated tabs.
+            screen = Screen(columns=78, lines=23)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 23, 78, 0, 0))
+            process.send_signal(signal.SIGWINCH)
+            wait("Backend Manager")
             key(b"\x1b")
+            wait("1 Library")
+            for row, line in enumerate(current().splitlines(), start=1):
+                if "1 Library" in line:
+                    click(line.index("1 Library") + 3, row)
+                    break
+            wait("No models indexed.")
             key(b"q")
             read_until(master, process, b"\x1b[?1049l")
             assert process.wait(timeout=5)==0
