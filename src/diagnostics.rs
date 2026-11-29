@@ -93,6 +93,46 @@ impl Diagnostics {
         Ok(())
     }
 }
+/// Aggregate only allowlisted event codes. Never echo arbitrary log text,
+/// unknown event names, timestamps, paths or user-provided fields.
+pub fn summary(root: &Path) -> io::Result<String> {
+    let path = root.join("diagnostics.jsonl");
+    let text = match crate::config::read_state(&path, MAX_BYTES + 1024) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok("No local diagnostic events recorded".into());
+        }
+        Err(_) => return Err(io::Error::other("Diagnostic history unavailable")),
+    };
+    let mut counts = [0usize; 8];
+    let mut ignored = 0usize;
+    let events = [
+        Event::Startup, Event::Shutdown, Event::ScanStarted, Event::ScanCompleted,
+        Event::ScanCancelled, Event::ScanFailed, Event::SettingsSaved, Event::InputFailed,
+    ];
+    for line in text.lines() {
+        let value = serde_json::from_str::<serde_json::Value>(line).ok();
+        let name = value.as_ref().and_then(|v| v.get("event")).and_then(|v| v.as_str());
+        if let Some(index) = events.iter().position(|event| Some(event.name()) == name) {
+            counts[index] += 1;
+        } else {
+            ignored += 1;
+        }
+    }
+    let mut lines = vec!["Local diagnostic events (retained log only):".to_owned()];
+    for (event, count) in events.iter().zip(counts) {
+        lines.push(format!("  {}: {count}", event.name()));
+    }
+    lines.push(format!("  Ignored unknown/malformed entries: {ignored}"));
+    if counts[5] > 0 {
+        lines.push("  Hint: review model roots and invalid files in Library; retry scan.".into());
+    }
+    if counts[7] > 0 {
+        lines.push("  Hint: repeat the affected action and inspect its on-screen error.".into());
+    }
+    Ok(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +143,27 @@ mod tests {
         assert!(SessionLock::acquire(dir.path()).is_err());
         drop(first);
         assert!(SessionLock::acquire(dir.path()).is_ok());
+    }
+    #[test]
+    fn diagnostic_summary_is_allowlisted_and_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(summary(dir.path()).unwrap(), "No local diagnostic events recorded");
+        let log = Diagnostics::new(dir.path());
+        log.record(Event::ScanFailed, None).unwrap();
+        log.record(Event::InputFailed, None).unwrap();
+        let mut file = OpenOptions::new().append(true).open(&log.path).unwrap();
+        writeln!(file, "{}", serde_json::json!({"event":"secret-token","path":"/private","count":42})).unwrap();
+        writeln!(file, "{}", serde_json::json!({"event":"scan_completed","private":"secret-value"})).unwrap();
+        writeln!(file, "malformed-secret").unwrap();
+        let before = fs::read(&log.path).unwrap();
+        let report = summary(dir.path()).unwrap();
+        assert!(report.contains("scan_failed: 1"));
+        assert!(report.contains("scan_completed: 1"));
+        assert!(report.contains("Ignored unknown/malformed entries: 2"));
+        assert!(report.contains("retry scan"));
+        assert!(!report.contains("secret"));
+        assert!(!report.contains("/private"));
+        assert_eq!(fs::read(&log.path).unwrap(), before);
     }
     #[test]
     fn diagnostics_bounded_and_structured() {
