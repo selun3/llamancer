@@ -2104,6 +2104,7 @@ impl Controller {
             transfer_with_retry(&item, &cancel, &p)
         })?;
         self.queue.items[index].error = None;
+        self.queue.items[index].history_hidden = false;
         self.rate = Rate::default();
         self.active_transport = transport;
         self.active = Some((index, job, progress));
