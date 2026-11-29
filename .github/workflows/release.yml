@@ -3,6 +3,16 @@ name: Release builds
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - scripts/*package*
+      - scripts/stage-documentation.py
+      - scripts/collect-notices.py
+      - tests/*package*
+      - Cargo.toml
+      - Cargo.lock
   workflow_dispatch:
 
 permissions:
@@ -29,6 +39,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --all-targets
       - run: cargo build --locked --release
+      - name: Record package version and source timestamp
+        run: |
+          version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          printf 'VERSION=%s\nSOURCE_DATE_EPOCH=%s\n' "$version" "$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Package binary and checksum
         shell: bash
         run: |
@@ -40,7 +58,8 @@ jobs:
           python3 tests/package_documentation.py "dist/${package}"
           python3 scripts/collect-notices.py "dist/${package}/third-party-notices"
           cd dist
-          tar -czf "${package}.tar.gz" "${package}"
+          tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+            -cf - "${package}" | gzip -n > "${package}.tar.gz"
           sha256sum "${package}.tar.gz" > "${package}.tar.gz.sha256"
           sha256sum -c "${package}.tar.gz.sha256"
           unpack="$(mktemp -d)"
@@ -48,10 +67,82 @@ jobs:
           tar -xzf "${package}.tar.gz" -C "$unpack"
           "$unpack/${package}/llamancer" --version
           python3 ../tests/package_documentation.py "$unpack/${package}"
+      - name: Stage native packages
+        run: |
+          scripts/stage-native-package.sh "$RUNNER_TEMP/package-root" "$PWD/target/release/llamancer"
+          find "$RUNNER_TEMP/package-root" -exec touch -h --date="@$SOURCE_DATE_EPOCH" {} +
+      - name: Build, install, launch and remove Debian package
+        run: |
+          docker run --rm -e VERSION -e SOURCE_DATE_EPOCH \
+            -v "$PWD:/src:ro" -v "$PWD/dist:/out" \
+            -v "$RUNNER_TEMP/package-root:/package-root:ro" -w /src debian:trixie-slim \
+            bash -euc '
+              apt-get update -qq
+              apt-get install -y -qq python3 libgcc-s1
+              bash scripts/package-debian.sh "$VERSION" /out
+              package=(/out/*.deb)
+              test "$(dpkg-deb -f "${package[0]}" Architecture)" = "$(dpkg --print-architecture)"
+              dpkg -i "${package[0]}"
+              bash tests/native-package-smoke.sh "$VERSION"
+              dpkg --purge llamancer
+              test ! -e /usr/bin/llamancer
+            '
+      - name: Build, install, launch and remove Fedora RPM
+        run: |
+          docker run --rm --hostname llamancer-build -e VERSION -e SOURCE_DATE_EPOCH \
+            -v "$PWD:/src:ro" -v "$PWD/dist:/out" \
+            -v "$RUNNER_TEMP/package-root:/package-root:ro" -w /src fedora:44 \
+            bash -euc '
+              dnf install -y rpm-build python3
+              rpmbuild -bb --define "_topdir /tmp/rpmbuild" \
+                --define "_rpmdir /out" --define "release_version $VERSION" packaging/rpm/llamancer.spec
+              mv /out/"$(uname -m)"/*.rpm /out/
+              package=(/out/*.rpm)
+              test "$(rpm -qp --qf "%{ARCH}" "${package[0]}")" = "$(uname -m)"
+              dnf install -y "${package[0]}"
+              bash tests/native-package-smoke.sh "$VERSION"
+              dnf remove -y llamancer
+              test ! -e /usr/bin/llamancer
+            '
+      - name: Build, install, launch and remove Arch package
+        if: matrix.arch == 'x86_64'
+        run: |
+          source_archive="llamancer-${VERSION}.tar.gz"
+          git archive --format=tar --prefix="llamancer-${VERSION}/" HEAD | gzip -n > "dist/$source_archive"
+          digest="$(sha256sum "dist/$source_archive" | cut -d" " -f1)"
+          sed -e "s/@VERSION@/$VERSION/g" -e "s/@SOURCE_SHA256@/$digest/g" packaging/arch/PKGBUILD.release > dist/PKGBUILD
+          docker run --rm -e VERSION -e SOURCE_DATE_EPOCH \
+            -v "$PWD:/src:ro" -v "$PWD/dist:/out" -w /src archlinux:base-devel \
+            bash -euc '
+              pacman -Syu --noconfirm --needed rust python
+              useradd -m builder
+              cp /out/PKGBUILD "/out/llamancer-$VERSION.tar.gz" /home/builder/
+              chown -R builder:builder /home/builder
+              runuser -u builder -- bash -ec "cd /home/builder && makepkg --noconfirm"
+              sed "/^[[:space:]]*NoExtract[[:space:]]*=/d" /etc/pacman.conf >/tmp/pacman.conf
+              pacman --config /tmp/pacman.conf -U --noconfirm /home/builder/*.pkg.tar.zst
+              bash tests/native-package-smoke.sh "$VERSION"
+              pacman -R --noconfirm llamancer
+              test ! -e /usr/bin/llamancer
+              cp /home/builder/*.pkg.tar.zst /out/
+            '
+      - name: Checksum native release assets
+        run: |
+          cd dist
+          shopt -s nullglob
+          for asset in *.deb *.rpm *.pkg.tar.zst PKGBUILD "llamancer-${VERSION}.tar.gz"; do
+            [[ -f "$asset" ]] || continue
+            sha256sum "$asset" > "$asset.sha256"
+            sha256sum -c "$asset.sha256"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: llamancer-linux-${{ matrix.arch }}
           path: |
             dist/*.tar.gz
             dist/*.sha256
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/PKGBUILD
           if-no-files-found: error
