@@ -128,7 +128,9 @@ impl<R: Read + Seek> Reader<R> {
         let mut bytes = vec![0; n as usize];
         self.inner.read_exact(&mut bytes)?;
         self.pos += n;
-        Ok(String::from_utf8(bytes).ok().filter(|s| !s.trim().is_empty()))
+        Ok(String::from_utf8(bytes)
+            .ok()
+            .filter(|s| !s.trim().is_empty()))
     }
 
     fn number(&mut self, t: u32) -> io::Result<Option<u64>> {
@@ -291,7 +293,10 @@ pub fn read(path: &Path, cancel: &AtomicBool) -> io::Result<Metadata> {
                 );
                 let display = matches!(
                     key.as_str(),
-                    "general.author" | "general.description" | "general.finetune" | "general.repo_url"
+                    "general.author"
+                        | "general.description"
+                        | "general.finetune"
+                        | "general.repo_url"
                 );
                 let value = if display {
                     r.optional_string(4096)?
