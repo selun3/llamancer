@@ -92,6 +92,7 @@ impl App {
             &self.config.favorites,
             self.only_favorites,
             self.sort,
+            &self.config.model_activity,
         )
     }
     pub fn selected(&self) -> Option<&Group> {
