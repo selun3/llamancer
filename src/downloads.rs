@@ -114,6 +114,8 @@ pub struct Item {
     pub receipt: Option<Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity_error: Option<String>,
+    #[serde(default)]
+    pub history_hidden: bool,
 }
 // Directory identity, not mtime: adding files must not invalidate a queued root.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1224,6 +1226,7 @@ pub struct Controller {
     audit_progress: Arc<std::sync::Mutex<AuditProgress>>,
     pub last_audit: Option<AuditSummary>,
     pub transport: Transport,
+    pub show_history: bool,
     active_transport: Transport,
     run_queue: bool,
     resume_parts: std::collections::VecDeque<(usize, bool)>,
@@ -1242,6 +1245,7 @@ impl Controller {
             audit_progress: Default::default(),
             last_audit: None,
             transport: Transport::default(),
+            show_history: false,
             active_transport: Transport::default(),
             run_queue: false,
             resume_parts: Default::default(),
@@ -1249,6 +1253,13 @@ impl Controller {
         })
     }
     pub fn bundles(&self) -> Vec<BundleView> {
+        let mut groups = self.all_bundles();
+        if !self.show_history {
+            groups.retain(|g| !self.hidden(g));
+        }
+        groups
+    }
+    fn all_bundles(&self) -> Vec<BundleView> {
         use std::collections::BTreeMap;
         let mut by_key = BTreeMap::new();
         let mut groups: Vec<BundleView> = Vec::new();
@@ -1339,6 +1350,71 @@ impl Controller {
             };
         }
         groups
+    }
+    fn terminal_history(&self, g: &BundleView) -> bool {
+        matches!(g.state, "Complete" | "Failed")
+            && g.active.is_none()
+            && g.indices.iter().all(|&i| {
+                let item = &self.queue.items[i];
+                item.integrity_error.is_none()
+                    && matches!(item.state, State::Complete | State::Failed)
+            })
+    }
+    fn hidden(&self, g: &BundleView) -> bool {
+        self.terminal_history(g)
+            && g.indices.iter().all(|&i| self.queue.items[i].history_hidden)
+    }
+    pub fn history_count(&self) -> usize {
+        self.all_bundles().iter().filter(|g| self.hidden(g)).count()
+    }
+    pub fn toggle_history(&mut self) {
+        self.show_history = !self.show_history;
+        self.reset_visible_cursor();
+    }
+    fn reset_visible_cursor(&mut self) {
+        let groups = self.bundles();
+        if !groups.iter().any(|g| g.indices.contains(&self.cursor)) {
+            self.cursor = groups.first().map_or(0, |g| g.indices[0]);
+        }
+    }
+    /// Hide history only. Persistent transfer records, ownership and all files
+    /// (including failed partials) remain available for recovery and audits.
+    pub fn clear_history(&mut self, state: Option<State>) -> io::Result<()> {
+        if self.busy() {
+            return Err(io::Error::other("Wait for active download or audit"));
+        }
+        let groups = self.bundles();
+        let selected = self.bundle_cursor(&groups);
+        let indices: Vec<_> = groups
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| {
+                self.terminal_history(g)
+                    && !self.hidden(g)
+                    && match state {
+                        Some(State::Complete) => g.state == "Complete",
+                        Some(State::Failed) => g.state == "Failed",
+                        None => *i == selected,
+                        _ => false,
+                    }
+            })
+            .flat_map(|(_, g)| g.indices.iter().copied())
+            .collect();
+        if indices.is_empty() {
+            return Err(io::Error::other("No eligible terminal history to clear"));
+        }
+        let old = self.queue.items.clone();
+        for i in indices {
+            self.queue.items[i].history_hidden = true;
+        }
+        if let Err(e) = self.queue.save(&self.path) {
+            self.queue.items = old;
+            return Err(e);
+        }
+        self.show_history = false;
+        self.reset_visible_cursor();
+        self.status = "History cleared; files and ownership records retained".into();
+        Ok(())
     }
     pub fn bundle_cursor(&self, groups: &[BundleView]) -> usize {
         groups
@@ -1911,14 +1987,16 @@ impl Controller {
             huggingface::validate(file)?;
         }
         let root_identity = RootIdentity::from_metadata(&open_root(&root, None)?.metadata()?);
-        let old = self.queue.items.len();
+        let old = self.queue.items.clone();
         for file in files {
-            if !self
+            if let Some(item) = self
                 .queue
                 .items
-                .iter()
-                .any(|i| i.file == file && i.root == root)
+                .iter_mut()
+                .find(|i| i.file == file && i.root == root)
             {
+                item.history_hidden = false;
+            } else {
                 self.queue.items.push(Item {
                     file,
                     root: root.clone(),
@@ -1928,11 +2006,12 @@ impl Controller {
                     last_bytes: None,
                     receipt: None,
                     integrity_error: None,
+                    history_hidden: false,
                 });
             }
         }
         if let Err(e) = self.queue.save(&self.path) {
-            self.queue.items.truncate(old);
+            self.queue.items = old;
             return Err(e);
         }
         Ok(())
@@ -2333,8 +2412,50 @@ mod tests {
             last_bytes: None,
             receipt: None,
             integrity_error: None,
+            history_hidden: false,
         }
     }
+    #[test]
+    fn clearing_history_preserves_receipts_failed_partials_and_active_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.toml");
+        let mut d = Controller::new(path.clone()).unwrap();
+        let mut complete = fixture(dir.path());
+        complete.state = State::Complete;
+        let file = destination(&complete).unwrap();
+        fs::write(&file, b"abcdef").unwrap();
+        complete.receipt = Some(Receipt::from_metadata(&fs::metadata(&file).unwrap()));
+        let mut failed = fixture(dir.path());
+        failed.file.name = "failed.gguf".into();
+        failed.state = State::Failed;
+        let partial = destination(&failed).unwrap().with_file_name("failed.gguf.part");
+        fs::write(&partial, b"abc").unwrap();
+        let mut queued = fixture(dir.path());
+        queued.file.name = "queued.gguf".into();
+        let mut integrity = fixture(dir.path());
+        integrity.file.name = "integrity.gguf".into();
+        integrity.state = State::Complete;
+        integrity.integrity_error = Some("fixture".into());
+        d.queue.items = vec![complete, failed, queued, integrity];
+        d.clear_history(Some(State::Complete)).unwrap();
+        d.clear_history(Some(State::Failed)).unwrap();
+        assert_eq!(d.history_count(), 2);
+        assert_eq!(d.bundles().len(), 2);
+        assert!(d.queue.items[0].receipt.is_some());
+        assert!(d.queue.items[3].integrity_error.is_some());
+        assert_eq!(fs::read(file).unwrap(), b"abcdef");
+        assert_eq!(fs::read(partial).unwrap(), b"abc");
+        let mut d = Controller::new(path).unwrap();
+        assert_eq!(d.bundles().len(), 2);
+        d.toggle_history();
+        assert_eq!(d.bundles().len(), 4);
+        d.toggle_history();
+        let failed = d.queue.items[1].file.clone();
+        d.add(vec![failed], dir.path().canonicalize().unwrap()).unwrap();
+        assert_eq!(d.bundles().len(), 3);
+        assert_eq!(d.history_count(), 1);
+    }
+
     #[test]
     fn audit_disagreement_and_cancel_are_fail_closed() {
         let bad = || Err(io::Error::other("Buffered mismatch"));
@@ -2992,6 +3113,7 @@ mod tests {
             last_bytes: None,
             receipt: None,
             integrity_error: None,
+            history_hidden: false,
         };
         let dest = destination(&item).unwrap();
         fs::write(&dest, b"bad").unwrap();
