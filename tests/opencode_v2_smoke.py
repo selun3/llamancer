@@ -92,8 +92,15 @@ def main():
                     candidate["update"] = "disable"
                     candidate["policies"].append({"action": "tool.use", "resource": "*", "effect": "deny"})
                     if mode == "read":
+                        # The tool policy is checked on the request and on its
+                        # filesystem arguments. The per-agent permission limits
+                        # reads to this standalone fixture's one known file.
                         candidate["policies"].append(
-                            {"action": "tool.use", "resource": f"read:{source}", "effect": "allow"})
+                            {"action": "tool.use", "resource": "read*", "effect": "allow"})
+                        candidate["permissions"] = [
+                            {"action": "read", "resource": "*", "effect": "deny"},
+                            {"action": "read", "resource": "*fixture.txt", "effect": "allow"},
+                        ]
                     path.write_text(json.dumps(candidate), encoding="utf-8")
                     path.chmod(0o600)
                     prompt = "Return FIXTURE_OK only." if mode == "text" else "Read fixture.txt once."
