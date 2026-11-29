@@ -226,9 +226,22 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                 } else {
                     ""
                 },
-                app.config.project_preferences.get(p).map(|preference| {
-                    format!(" · Last ready: {}", super::safe(&preference.model.file_name().unwrap_or_default().to_string_lossy()))
-                }).unwrap_or_default()
+                app.config
+                    .project_preferences
+                    .get(p)
+                    .map(|preference| {
+                        format!(
+                            " · Last ready: {}",
+                            super::safe(
+                                &preference
+                                    .model
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                            )
+                        )
+                    })
+                    .unwrap_or_default()
             ));
         }
         ("Project workspace", lines.join("\n"))
