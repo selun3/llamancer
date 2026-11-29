@@ -34,8 +34,9 @@ def main():
                "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "NO_COLOR": "1"}
         version = subprocess.check_output([str(cli), "--version"], cwd=project,
                                           env=env, text=True, timeout=15).strip()
-        if version != "2.2.6":
+        if version not in {"2.2.6", "opencode v2.2.6"}:
             raise SystemExit(f"Unexpected OpenCode binary version: {version[:160]!r}; expected 2.2.6")
+        version = "2.2.6"  # Normalize the exact pinned CLI banner, not other versions.
         with Server(("127.0.0.1", 0), Fixture) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
