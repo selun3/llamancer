@@ -218,14 +218,17 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
         }
         for (i, p) in projects.iter().enumerate().skip(offset).take(capacity) {
             lines.push(format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 if i == app.project_cursor { ">" } else { " " },
                 super::safe(&p.file_name().unwrap_or_default().to_string_lossy()),
                 if Some(p) == app.config.project_dir.as_ref() {
                     " [active]"
                 } else {
                     ""
-                }
+                },
+                app.config.project_preferences.get(p).map(|preference| {
+                    format!(" · Last ready: {}", super::safe(&preference.model.file_name().unwrap_or_default().to_string_lossy()))
+                }).unwrap_or_default()
             ));
         }
         ("Project workspace", lines.join("\n"))
