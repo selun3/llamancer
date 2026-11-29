@@ -662,7 +662,13 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
                             field.label(),
                             {
                                 let v = if field == crate::settings::Field::HuggingFaceToken {
-                                    crate::huggingface::token_status().into()
+                                    if app.hub_connection_busy {
+                                        "Testing connection…".into()
+                                    } else if let Some(status) = app.hub_connection_status {
+                                        status.label().into()
+                                    } else {
+                                        crate::huggingface::token_status().into()
+                                    }
                                 } else {
                                     field.initial(&app.config)
                                 };
