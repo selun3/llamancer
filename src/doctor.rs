@@ -156,6 +156,7 @@ mod tests {
             ..Config::default()
         };
         let result = report(&config, None, Some(tmp.path().as_os_str()));
+        assert!(result.contains("OpenCode: executable found · candidate (not enabled)"));
         assert!(result.contains("OK   Configured inference executable"));
         assert!(result.contains("WARN Model roots/imports present"));
         assert!(!result.contains("private-"));
