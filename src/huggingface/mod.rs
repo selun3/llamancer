@@ -223,6 +223,73 @@ pub fn configure_cli_auth(command: &mut std::process::Command) {
         command.env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1");
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStatus {
+    Authenticated,
+    MissingToken,
+    Rejected,
+    RateLimited,
+    Unavailable,
+    UnexpectedResponse,
+}
+
+impl ConnectionStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Authenticated => "Authenticated; gated-model access not verified",
+            Self::MissingToken => "No usable Hugging Face token configured",
+            Self::Rejected => "Token rejected or access denied",
+            Self::RateLimited => "Hub rate limited; retry later",
+            Self::Unavailable => "Hub unavailable; retry later",
+            Self::UnexpectedResponse => "Unexpected Hub response",
+        }
+    }
+}
+
+fn classify_connection_status(code: u16) -> ConnectionStatus {
+    match code {
+        401 | 403 => ConnectionStatus::Rejected,
+        429 => ConnectionStatus::RateLimited,
+        408 | 500..=599 => ConnectionStatus::Unavailable,
+        _ => ConnectionStatus::UnexpectedResponse,
+    }
+}
+
+/// Explicit, read-only authentication check. No response body or account
+/// information is returned to the UI. Do not follow redirects.
+pub fn test_connection() -> io::Result<ConnectionStatus> {
+    let Some(token) = hub_token() else {
+        return Ok(ConnectionStatus::MissingToken);
+    };
+    let http = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .redirects(0)
+        .build();
+    let result = http
+        .get("https://huggingface.co/api/whoami-v2")
+        .set("Authorization", &format!("Bearer {token}"))
+        .call();
+    Ok(match result {
+        Ok(response) if response.status() == 200 => {
+            let mut body = Vec::new();
+            if response.into_reader().take(65537).read_to_end(&mut body).is_ok()
+                && body.len() <= 65536
+                && serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|value| value.get("name").and_then(|v| v.as_str()).map(|v| !v.is_empty()))
+                    == Some(true)
+            {
+                ConnectionStatus::Authenticated
+            } else {
+                ConnectionStatus::UnexpectedResponse
+            }
+        }
+        Ok(response) => classify_connection_status(response.status()),
+        Err(ureq::Error::Status(code, _)) => classify_connection_status(code),
+        Err(ureq::Error::Transport(_)) => ConnectionStatus::Unavailable,
+    })
+}
+
 fn hub_origin(url: &Url) -> bool {
     url.scheme() == "https"
         && url.host_str() == Some("huggingface.co")
@@ -555,6 +622,20 @@ mod tests {
             sha256: None,
         }
     }
+    #[test]
+    fn connection_failures_are_classified_without_account_details() {
+        for (code, expected) in [
+            (401, ConnectionStatus::Rejected),
+            (403, ConnectionStatus::Rejected),
+            (429, ConnectionStatus::RateLimited),
+            (503, ConnectionStatus::Unavailable),
+            (302, ConnectionStatus::UnexpectedResponse),
+        ] {
+            assert_eq!(classify_connection_status(code), expected);
+            assert!(!expected.label().contains("token="));
+        }
+    }
+
     #[test]
     fn application_token_is_private_replaceable_and_separate() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
