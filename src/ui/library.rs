@@ -374,6 +374,12 @@ fn inspector_widget(app: &App, p: &Palette, expanded: bool) -> Paragraph<'static
         if let Some(repo) = &m.repo_url {
             lines.push(field("Embedded repo", safe(repo)));
         }
+        if let Some(origin) = app.downloads.as_ref().and_then(|d| d.hub_origin(group)) {
+            lines.push(field("Hub source", safe(&origin.repo)));
+            if expanded {
+                lines.push(field("Hub revision", safe(&origin.revision)));
+            }
+        }
         lines.push(field("Architecture", value(&m.architecture)));
         lines.push(field("Context", n(m.context)));
         lines.push(field("Layers", n(m.layers)));

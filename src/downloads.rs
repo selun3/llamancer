@@ -116,6 +116,8 @@ pub struct Item {
     pub integrity_error: Option<String>,
     #[serde(default)]
     pub history_hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<u64>,
 }
 // Directory identity, not mtime: adding files must not invalidate a queued root.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1177,6 +1179,21 @@ impl Rate {
         self.sample = Some((now, bytes));
     }
 }
+/// Recorded transfer origin, not a claim that files still pass a fresh checksum audit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubOrigin {
+    pub repo: String,
+    pub revision: String,
+    pub completed_at: Option<u64>,
+}
+
+fn completion_time() -> Option<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs())
+}
+
 /// A view of existing persistent file records, not a second queue.
 pub struct BundleView {
     pub name: String,
@@ -1532,6 +1549,48 @@ impl Controller {
     pub fn mutating(&self) -> bool {
         self.mutation.is_some() || self.audit.is_some()
     }
+    /// Match every indexed shard to an exact complete queue path and size.
+    /// No filesystem I/O, no fuzzy filenames, and archived records still count.
+    pub fn hub_origin(&self, group: &crate::models::group::Group) -> Option<HubOrigin> {
+        if !group.complete || group.files.is_empty() {
+            return None;
+        }
+        let mut origin: Option<HubOrigin> = None;
+        for file in &group.files {
+            let mut matches = self.queue.items.iter().filter(|item| {
+                item.state == State::Complete
+                    && item.integrity_error.is_none()
+                    && item.file.size == file.bytes
+                    && quarantine::expected(item).ok().as_ref() == Some(&file.path)
+            });
+            let item = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            match &mut origin {
+                Some(previous) => {
+                    if previous.repo != item.file.repo || previous.revision != item.file.revision {
+                        return None;
+                    }
+                    // Unknown historical completion on any shard makes the
+                    // completion time of the entire variant unknown.
+                    previous.completed_at = previous
+                        .completed_at
+                        .zip(item.completed_at)
+                        .map(|(a, b)| a.max(b));
+                }
+                None => {
+                    origin = Some(HubOrigin {
+                        repo: item.file.repo.clone(),
+                        revision: item.file.revision.clone(),
+                        completed_at: item.completed_at,
+                    });
+                }
+            }
+        }
+        origin
+    }
+
     pub fn integrity_problem(&self, group: &crate::models::group::Group) -> bool {
         self.queue.items.iter().any(|item| {
             item.integrity_error.is_some()
@@ -2009,6 +2068,7 @@ impl Controller {
                     receipt: None,
                     integrity_error: None,
                     history_hidden: false,
+                    completed_at: None,
                 });
             }
         }
@@ -2303,6 +2363,7 @@ impl Controller {
             self.queue.items[index].state = match job.finish_result() {
                 Ok(receipt) => {
                     self.queue.items[index].receipt = receipt;
+                    self.queue.items[index].completed_at = completion_time();
                     State::Complete
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => State::Paused,
@@ -2363,6 +2424,7 @@ impl Controller {
                 let (state, status) = match result {
                     Ok(receipt) => {
                         self.queue.items[index].receipt = receipt;
+                        self.queue.items[index].completed_at = completion_time();
                         (State::Complete, "Download complete; rescan Library".into())
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {
@@ -2416,8 +2478,52 @@ mod tests {
             receipt: None,
             integrity_error: None,
             history_hidden: false,
+            completed_at: None,
         }
     }
+    #[test]
+    fn exact_hub_origin_survives_archiving_and_rejects_ambiguous_or_bad_records() {
+        use crate::models::{gguf::Metadata, group::Group, Candidate};
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = Controller::new(dir.path().join("queue.toml")).unwrap();
+        let mut item = fixture(dir.path());
+        item.state = State::Complete;
+        item.completed_at = Some(42);
+        let path = quarantine::expected(&item).unwrap();
+        let group = Group {
+            name: "model".into(),
+            files: vec![Candidate {
+                path,
+                bytes: item.file.size,
+                version: 3,
+                metadata: Metadata::default(),
+            }],
+            expected: 1,
+            complete: true,
+            projector: false,
+        };
+        d.queue.items.push(item);
+        let expected = HubOrigin {
+            repo: "owner/model".into(),
+            revision: "a".repeat(40),
+            completed_at: Some(42),
+        };
+        assert_eq!(d.hub_origin(&group), Some(expected.clone()));
+        d.clear_history(Some(State::Complete)).unwrap();
+        assert_eq!(d.hub_origin(&group), Some(expected));
+        d.queue.items[0].completed_at = None;
+        assert_eq!(d.hub_origin(&group).unwrap().completed_at, None);
+        d.queue.items.push(d.queue.items[0].clone());
+        assert!(d.hub_origin(&group).is_none());
+        d.queue.items.pop();
+        d.queue.items[0].integrity_error = Some("fixture".into());
+        assert!(d.hub_origin(&group).is_none());
+        d.queue.items[0].integrity_error = None;
+        let mut different = group;
+        different.files[0].path = dir.path().join("model.gguf");
+        assert!(d.hub_origin(&different).is_none());
+    }
+
     #[test]
     fn clearing_history_preserves_receipts_failed_partials_and_active_jobs() {
         let dir = tempfile::tempdir().unwrap();
@@ -3120,6 +3226,7 @@ mod tests {
             receipt: None,
             integrity_error: None,
             history_hidden: false,
+            completed_at: None,
         };
         let dest = destination(&item).unwrap();
         fs::write(&dest, b"bad").unwrap();
