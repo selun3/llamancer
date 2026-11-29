@@ -113,7 +113,8 @@ impl Runtime {
         })
     }
     fn resource_due(&self) -> bool {
-        self.resource_last.is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(2))
+        self.resource_last
+            .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(2))
     }
 
     fn update_resources(&mut self) {
@@ -131,8 +132,8 @@ impl Runtime {
                 self.app.resources = Some(sample);
             }
         }
-        if self.app.resources.as_ref().is_some_and(|sample| sample.owned_pid != self.app.server.owned_pid()) {
-            if let Some(sample) = self.app.resources.as_mut() {
+        if let Some(sample) = self.app.resources.as_mut() {
+            if sample.owned_pid != self.app.server.owned_pid() {
                 sample.server_rss = None;
                 sample.owned_pid = None;
             }
