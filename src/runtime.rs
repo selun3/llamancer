@@ -204,6 +204,7 @@ impl Runtime {
                             .app
                             .config
                             .filter_groups(models::group::group(scan.candidates));
+                        self.refresh_download_activity();
                         self.app.model_cursor = previous
                             .as_ref()
                             .and_then(|id| {
@@ -239,6 +240,33 @@ impl Runtime {
             }
         }
     }
+    // Sync only on a completed scan, not on each render. Queue history remains
+    // the source of truth for downloads, including archived records.
+    fn refresh_download_activity(&mut self) {
+        let Some(downloads) = self.app.downloads.as_ref() else {
+            return;
+        };
+        let mut next = self.app.config.clone();
+        for group in &self.app.candidates {
+            let id = models::library::identity(group);
+            let completed_at = downloads
+                .hub_origin(group)
+                .and_then(|origin| origin.completed_at);
+            let old = next.model_activity.get(&id).copied().unwrap_or_default();
+            let updated = old.with_download(completed_at);
+            if updated == models::library::Activity::default() {
+                next.model_activity.remove(&id);
+            } else {
+                next.model_activity.insert(id, updated);
+            }
+        }
+        if next.model_activity != self.app.config.model_activity {
+            if let Err(error) = self.persist(next) {
+                self.app.notice = format!("Download activity not saved: {error}");
+            }
+        }
+    }
+
     fn record_model_ready(&mut self, paths: &[PathBuf]) {
         let Some(now) = models::library::now() else {
             return;
