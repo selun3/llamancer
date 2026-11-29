@@ -342,8 +342,7 @@ fn inspector_widget(app: &App, p: &Palette, expanded: bool) -> Paragraph<'static
         lines.push(field("Name", value(&m.name)));
         lines.push(field("Author", value(&m.author)));
         let activity = app.config.model_activity.get(&identity(group));
-        let recent = activity.and_then(|a| a.latest());
-        let relative = recent
+        let relative = |timestamp: Option<u64>| timestamp
             .zip(crate::models::library::now())
             .map(|(then, now)| {
                 let seconds = now.saturating_sub(then);
@@ -358,7 +357,20 @@ fn inspector_widget(app: &App, p: &Palette, expanded: bool) -> Paragraph<'static
                 }
             })
             .unwrap_or_else(|| "unknown".into());
-        lines.push(field("Last activity", relative));
+        lines.push(field(
+            "Last activity",
+            relative(activity.and_then(|a| a.latest())),
+        ));
+        if expanded {
+            lines.push(field(
+                "Last ready",
+                relative(activity.and_then(|a| a.last_ready)),
+            ));
+            lines.push(field(
+                "Last download",
+                relative(activity.and_then(|a| a.last_download)),
+            ));
+        }
         let markers = variant_markers(group);
         lines.push(field(
             "Variant marker",
