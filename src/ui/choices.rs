@@ -20,6 +20,7 @@ pub enum Kind {
     Thinking,
     Sampler,
     RetryFresh,
+    ClearHistory,
 }
 pub struct Picker {
     pub kind: Kind,
@@ -83,6 +84,12 @@ impl Picker {
             ],
             Setting(f) => f.choices(),
             Thinking => &thinking_choices,
+            ClearHistory => &[
+                "Cancel",
+                "Clear completed history (keep files)",
+                "Clear failed history (keep partials)",
+                "Clear selected terminal job (keep files)",
+            ],
             RetryFresh => &[
                 "Cancel (keep partial)",
                 "Preserve failed partials and retry fresh",
@@ -186,6 +193,7 @@ impl Picker {
             Kind::Thinking => "Reasoning effort",
             Kind::Sampler => "Sampling defaults",
             Kind::RetryFresh => "Keep old bytes; download again?",
+            Kind::ClearHistory => "Clear download history?",
         }
     }
 }
