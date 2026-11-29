@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import socket
 import sys
 import tempfile
 import threading
@@ -16,7 +17,7 @@ def main():
     cli = Path(sys.argv[1]).resolve(strict=True)
     generator = Path(sys.argv[2]).resolve(strict=True)
     # Refuse unisolated runs. CI explicitly supplies only loopback interfaces.
-    if set(os.listdir("/sys/class/net")) != {"lo"}:
+    if {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise SystemExit("Network namespace must contain loopback only")
     with tempfile.TemporaryDirectory(prefix="llamancer-opencode-") as temp:
         root = Path(temp)
