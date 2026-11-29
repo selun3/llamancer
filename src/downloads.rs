@@ -2370,6 +2370,13 @@ impl Controller {
         Ok(indices)
     }
 
+    pub fn purge_paths(&self) -> io::Result<Vec<PathBuf>> {
+        self.purge_targets()?
+            .into_iter()
+            .map(|i| quarantine::expected(&self.queue.items[i]))
+            .collect()
+    }
+
     pub fn purge(&mut self, endpoint: &str) -> io::Result<()> {
         if self.busy() {
             return Err(io::Error::other("Wait for active transfer or mutation"));
