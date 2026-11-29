@@ -156,18 +156,15 @@ mod tests {
         });
         assert_eq!(entries.len(), HARNESSES.len());
         assert!(!seen.iter().any(|name| name == "custom"));
-        let (descriptor, presence) = entries
-            .iter()
-            .find(|(d, _)| d.id == "opencode")
-            .unwrap();
+        let (descriptor, presence) = entries.iter().find(|(d, _)| d.id == "opencode").unwrap();
         assert_eq!(*presence, Presence::FoundOnPath);
         assert_eq!(descriptor.stage, IntegrationStage::Candidate);
-        assert!(entries.iter().any(|(d, p)| {
-            d.id == "hermes" && *p == Presence::NotFound
-        }));
-        assert!(entries.iter().any(|(d, p)| {
-            d.id == "custom" && *p == Presence::RequiresConfiguration
-        }));
+        assert!(entries
+            .iter()
+            .any(|(d, p)| { d.id == "hermes" && *p == Presence::NotFound }));
+        assert!(entries
+            .iter()
+            .any(|(d, p)| { d.id == "custom" && *p == Presence::RequiresConfiguration }));
     }
 
     #[test]
