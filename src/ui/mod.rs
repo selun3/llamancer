@@ -544,6 +544,8 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
         "Enter create  Esc cancel  Ctrl+U clear"
     } else if app.folder_browsing {
         "Esc cancel folder selection"
+    } else if app.picker.as_ref().is_some_and(|p| p.kind == choices::Kind::CommandPalette) {
+        "Type to filter  ↑↓ select  Enter choose  Esc cancel"
     } else if app.picker.is_some() {
         "↑↓ select  Enter choose  Esc cancel"
     } else if app.launch_menu.is_some() {
@@ -585,6 +587,7 @@ pub fn draw_themed(frame: &mut Frame, app: &App, theme: &Theme) {
     };
     let footer_text = if footer.width < 60
         && app.new_project.is_none()
+        && app.picker.is_none()
         && app.backend_confirmation.is_none()
         && app.projects.is_none()
         && app.download_destination.is_none()
