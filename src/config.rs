@@ -26,6 +26,12 @@ impl ProjectPreference {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendSelection {
+    pub binary: String,
+    pub device: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -43,6 +49,7 @@ pub struct Config {
     pub api_key_file: Option<PathBuf>,
     pub server_binary: String,
     pub device: String,
+    pub previous_backend: Option<BackendSelection>,
     pub custom_agent: String,
     pub custom_agent_args: Vec<String>,
     pub project_dir: Option<PathBuf>,
@@ -72,6 +79,7 @@ impl Default for Config {
             api_key_file: None,
             server_binary: "llama-server".into(),
             device: "auto".into(),
+            previous_backend: None,
             custom_agent: String::new(),
             custom_agent_args: Vec::new(),
             project_dir: None,
@@ -142,6 +150,18 @@ pub(crate) fn check_state_size(contents: &str) -> io::Result<()> {
 }
 
 impl Config {
+    /// Remember a previous receipt-backed backend only after explicit selection.
+    pub fn select_backend(&mut self, binary: String, device: String, previous_verified: bool) {
+        if self.server_binary != binary || self.device != device {
+            self.previous_backend = previous_verified.then(|| BackendSelection {
+                binary: self.server_binary.clone(),
+                device: self.device.clone(),
+            });
+            self.server_binary = binary;
+            self.device = device;
+        }
+    }
+
     /// Look up only the exact project; never inherit another project's record.
     pub fn saved_project(&self, project: &Path) -> Option<&ProjectPreference> {
         self.project_preferences.get(project)
@@ -306,6 +326,24 @@ mod tests {
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
     }
+    #[test]
+    fn backend_selection_preserves_only_verified_previous_and_swaps_on_rollback() {
+        let mut c = Config::default();
+        c.select_backend("/managed/one".into(), "GPU0".into(), false);
+        assert!(c.previous_backend.is_none());
+        c.select_backend("/managed/two".into(), "GPU1".into(), true);
+        assert_eq!(c.previous_backend.as_ref().unwrap().binary, "/managed/one");
+        c.select_backend("/managed/one".into(), "GPU0".into(), true);
+        assert_eq!(c.previous_backend.as_ref().unwrap().binary, "/managed/two");
+        let copy = c.clone();
+        c.select_backend("/managed/one".into(), "GPU0".into(), true);
+        assert_eq!(c, copy);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        c.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), c);
+    }
+
     #[test]
     fn project_records_are_exact_and_independent() {
         let mut c = Config::default();

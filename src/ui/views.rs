@@ -291,11 +291,15 @@ pub fn content(app: &App, body: Rect) -> (&'static str, String) {
             app.backend_version + 1,
             backends::RELEASES.len()
         ));
+        if app.config.previous_backend.is_some() {
+            lines.push("Z: rollback to previous verified backend (probe first)".into());
+        }
         lines.push(String::new());
         if let Some(action) = app.backend_confirmation {
             let label = match action {
                 'i' => "Download and install checksum-pinned archive",
                 'd' => "Delete selected managed backend (stop all inference first)",
+                'Z' => "Probe and restore previous verified backend (stop inference first)",
                 _ => "Benchmark selected Library model (max 512 MiB)",
             };
             lines.push(format!("{label}? y confirm / n cancel"));
