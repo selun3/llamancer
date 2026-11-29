@@ -3,12 +3,46 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import secrets
 import socket
 import sys
 import tempfile
 import threading
 
-from harness_fixture import Fixture, Server, MODEL
+from harness_fixture import Fixture, Server, MODEL, TOOL_ID
+
+
+class OpenCodeFixture(Fixture):
+    def reply(self, messages, tools, streaming):
+        if self.server.mode == "text":
+            return super().reply(messages, tools, streaming)
+        if self.headers.get("Authorization") != f"Bearer {self.server.token}":
+            raise ValueError("Missing isolated fixture bearer")
+        if not streaming:
+            raise ValueError("Expected streamed tool exchange")
+        results = [message for message in messages if message.get("role") == "tool"]
+        if results:
+            actual = next((message for message in results
+                           if message.get("tool_call_id") == TOOL_ID), None)
+            if actual is None:
+                raise ValueError("Missing matching tool result")
+            content = json.dumps(actual.get("content"))
+            if self.server.mode == "read":
+                if self.server.marker not in content:
+                    raise ValueError("Expected contents of the synthetic file")
+            elif self.server.marker in content or "policy" not in content.lower():
+                raise ValueError("Expected a read denied by policy")
+            self.server.observed = True
+            return {"role": "assistant", "content": "FIXTURE_OK"}, "stop"
+        if not any(tool.get("function", {}).get("name") == "read" for tool in tools):
+            # Auxiliary requests without tools can return text, but cannot pass
+            # the run because they do not produce the expected tool result.
+            return super().reply(messages, tools, streaming)
+        arguments = json.dumps({"path": str(self.server.source)})
+        return {"role": "assistant", "content": None, "tool_calls": [
+            {"id": TOOL_ID, "type": "function", "function": {
+                "name": "read", "arguments": arguments}}
+        ]}, "tool_calls"
 
 
 def main():
@@ -37,29 +71,42 @@ def main():
         if version not in {"2.2.6", "opencode v2.2.6"}:
             raise SystemExit(f"Unexpected OpenCode binary version: {version[:160]!r}; expected 2.2.6")
         version = "2.2.6"  # Normalize the exact pinned CLI banner, not other versions.
-        with Server(("127.0.0.1", 0), Fixture) as server:
+        source = project / "fixture.txt"
+        marker = "FILE_" + secrets.token_hex(12)
+        source.write_text(marker, encoding="utf-8")
+        token = "fixture-" + secrets.token_hex(16)
+        with Server(("127.0.0.1", 0), OpenCodeFixture) as server:
+            server.source, server.marker, server.token = source, marker, token
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
                 endpoint = f"http://127.0.0.1:{server.server_port}/v1"
-                raw = subprocess.check_output([str(generator), version, endpoint, MODEL],
-                                              cwd=project, env=env, text=True, timeout=10)
-                candidate = json.loads(raw)
-                candidate["update"] = "disable"
-                candidate["policies"].append({"action": "tool.use", "resource": "*", "effect": "deny"})
                 path = config / "opencode.json"
-                path.write_text(json.dumps(candidate), encoding="utf-8")
-                path.chmod(0o600)
-                result = subprocess.run([str(cli), "run", "--standalone", "--model",
-                                         "llamancer-local/selected", "Return FIXTURE_OK only."],
-                                        cwd=project, env=env, text=True, timeout=75,
-                                        capture_output=True)
-                if result.returncode != 0 or "FIXTURE_OK" not in result.stdout:
-                    # Synthetic prompt only; cap debug output and never dump environment.
-                    print("OpenCode fixture failed:", result.returncode)
-                    print((result.stdout + "\n" + result.stderr)[-4000:])
-                    raise SystemExit(1)
-                print("Pinned OpenCode 2.2.6 produced the loopback fixture reply")
+                for mode in ("text", "read", "deny"):
+                    server.mode, server.observed = mode, False
+                    run_env = {**env, "LLAMANCER_API_KEY": token} if mode != "text" else env
+                    raw = subprocess.check_output(
+                        [str(generator), version, endpoint, MODEL, "text" if mode == "text" else "read"],
+                        cwd=project, env=run_env, text=True, timeout=10)
+                    candidate = json.loads(raw)
+                    candidate["update"] = "disable"
+                    candidate["policies"].append({"action": "tool.use", "resource": "*", "effect": "deny"})
+                    if mode == "read":
+                        candidate["policies"].append(
+                            {"action": "tool.use", "resource": f"read:{source}", "effect": "allow"})
+                    path.write_text(json.dumps(candidate), encoding="utf-8")
+                    path.chmod(0o600)
+                    prompt = "Return FIXTURE_OK only." if mode == "text" else "Read fixture.txt once."
+                    result = subprocess.run([str(cli), "run", "--standalone", "--model",
+                                             "llamancer-local/selected", prompt],
+                                            cwd=project, env=run_env, text=True, timeout=75,
+                                            capture_output=True)
+                    if (result.returncode != 0 or "FIXTURE_OK" not in result.stdout
+                            or (mode != "text" and not server.observed)):
+                        output = (result.stdout + "\n" + result.stderr).replace(token, "[redacted]")
+                        print(f"OpenCode {mode} fixture failed: {result.returncode}", output[-4000:])
+                        raise SystemExit(1)
+                    print(f"Pinned OpenCode {version} passed the loopback {mode} fixture")
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
