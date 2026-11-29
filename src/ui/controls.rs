@@ -286,6 +286,7 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
         .is_some_and(|p| app.config.saved_project(p).is_some())
     {
         items.insert(1, ("Recall model".into(), Key(Char('r'))));
+        items.insert(2, ("Restore profile".into(), Key(Char('R'))));
     }
     if app.tab == 4
         && app.projects.is_none()

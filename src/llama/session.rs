@@ -65,14 +65,18 @@ impl Controller {
     pub fn router_context_matches(&self, g: &Group, config: &Config) -> bool {
         self.router_contexts.get(&router::id(g)).is_some_and(|p| {
             let next = config.effective_profile(g);
-            p.engine == next.engine && p.generation == next.generation
+            p.engine == next.engine
+                && p.generation == next.generation
+                && p.backend_defaults == next.backend_defaults
         })
     }
     pub fn profile_matches(&self, g: &Group, c: &Config) -> bool {
         let next = c.effective_profile(g);
-        self.active_profile
-            .as_ref()
-            .is_some_and(|p| p.engine == next.engine && p.generation == next.generation)
+        self.active_profile.as_ref().is_some_and(|p| {
+            p.engine == next.engine
+                && p.generation == next.generation
+                && p.backend_defaults == next.backend_defaults
+        })
     }
     pub fn active(&self) -> bool {
         self.busy() || self.owns_server()
@@ -209,9 +213,7 @@ impl Controller {
                 );
                 if let Some(n) = plan.tokens {
                     config
-                        .profiles
-                        .entry(identity(group))
-                        .or_default()
+                        .stored_profile_mut(identity(group))
                         .engine
                         .context_size = Some(n);
                 }

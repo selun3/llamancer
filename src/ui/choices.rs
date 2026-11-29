@@ -208,8 +208,7 @@ impl Picker {
                     .as_ref()
                     .and_then(|g| {
                         app.config
-                            .profiles
-                            .get(&crate::models::library::identity(g))
+                            .stored_profile(&crate::models::library::identity(g))
                     })
                     .and_then(|p| p.agent_thinking),
             )
@@ -220,8 +219,7 @@ impl Picker {
                     .as_ref()
                     .and_then(|g| {
                         app.config
-                            .profiles
-                            .get(&crate::models::library::identity(g))
+                            .stored_profile(&crate::models::library::identity(g))
                     })
                     .is_some_and(|p| p.backend_defaults)
                 {

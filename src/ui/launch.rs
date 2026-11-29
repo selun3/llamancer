@@ -168,7 +168,12 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
             super::safe(&app.config.default_agent),
             (g.bytes() as f64 / 1073741824.0 * 10.).round() / 10.,
             if g.runnable() {
-                if app.config.effective_profile(g).backend_defaults {
+                if app
+                    .config
+                    .project_profile_active(&crate::models::library::identity(g))
+                {
+                    "Project profile"
+                } else if app.config.effective_profile(g).backend_defaults {
                     "Backend defaults"
                 } else if app
                     .config
@@ -278,8 +283,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
         use crate::models::profile::Field;
         let stored = app
             .config
-            .profiles
-            .get(&crate::models::library::identity(g))
+            .stored_profile(&crate::models::library::identity(g))
             .cloned()
             .unwrap_or_default();
         let embedded = g.files.first().map(|f| &f.metadata.sampling);
