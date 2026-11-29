@@ -417,7 +417,10 @@ mod movement_tests {
             assert!(buttons[0].primary);
             assert_eq!(buttons[0].command, Command::Key(KeyCode::Char('n')));
             assert_eq!(buttons[1].command, Command::Key(KeyCode::Char('y')));
-            assert_eq!(buttons[1].label, if restore { "Restore" } else { "Quarantine" });
+            assert_eq!(
+                buttons[1].label,
+                if restore { "Restore" } else { "Quarantine" }
+            );
             assert!(buttons[0].rect.right() < buttons[1].rect.x);
         }
         assert!(movement_buttons(Rect::new(0, 0, 20, 6), false).is_empty());
