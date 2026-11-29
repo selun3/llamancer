@@ -279,7 +279,10 @@ fn buttons(area: Rect, app: &App) -> Vec<Button> {
         _ => return vec![],
     };
     let mut items = items;
-    if app.tab == 4 && app.projects.is_none() && crate::settings::Field::ALL[app.setting] == crate::settings::Field::HuggingFaceToken {
+    if app.tab == 4
+        && app.projects.is_none()
+        && crate::settings::Field::ALL[app.setting] == crate::settings::Field::HuggingFaceToken
+    {
         items = vec![("Edit token".into(), Key(Enter))];
         if !app.hub_connection_busy {
             items.push(("Test connection".into(), Key(Char('t'))));
