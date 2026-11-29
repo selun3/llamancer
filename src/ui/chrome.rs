@@ -111,7 +111,11 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
             Rect::new(area.x, area.y + 1, width, 1),
         );
         if let Some(button) = button {
-            let label = if button.width > 3 { "+ New project" } else { "+" };
+            let label = if button.width > 3 {
+                "+ New project"
+            } else {
+                "+"
+            };
             frame.render_widget(Paragraph::new(label).centered().style(p.brand), button);
         }
     }
