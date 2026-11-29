@@ -142,6 +142,11 @@ pub(crate) fn check_state_size(contents: &str) -> io::Result<()> {
 }
 
 impl Config {
+    /// Look up only the exact project; never inherit another project's record.
+    pub fn saved_project(&self, project: &Path) -> Option<&ProjectPreference> {
+        self.project_preferences.get(project)
+    }
+
     pub fn effective_profile(
         &self,
         g: &crate::models::group::Group,
@@ -301,6 +306,33 @@ mod tests {
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
     }
+    #[test]
+    fn project_records_are_exact_and_independent() {
+        let mut c = Config::default();
+        let first = PathBuf::from("/projects/first");
+        let second = PathBuf::from("/projects/second");
+        let pref = ProjectPreference {
+            model: "/models/first.gguf".into(),
+            backend: "llama-server".into(),
+            device: "auto".into(),
+            harness: Some("omp".into()),
+            profile: Default::default(),
+        };
+        c.project_preferences.insert(first.clone(), pref.clone());
+        let mut another = pref.clone();
+        another.model = "/models/second.gguf".into();
+        c.project_preferences
+            .insert(second.clone(), another.clone());
+        assert_eq!(c.saved_project(&first), Some(&pref));
+        assert_eq!(c.saved_project(&second), Some(&another));
+        assert!(c
+            .saved_project(Path::new("/projects/first/child"))
+            .is_none());
+        c.project_preferences.remove(&first);
+        assert!(c.saved_project(&first).is_none());
+        assert_eq!(c.saved_project(&second), Some(&another));
+    }
+
     #[test]
     fn rejects_bad_schema_and_preserves_file() {
         let dir = tempfile::tempdir().unwrap();
