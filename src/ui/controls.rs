@@ -24,6 +24,7 @@ fn visible(app: &App) -> bool {
         && !app.setup_open
         && !app.benchmark_open
         && app.projects.is_none()
+        && app.new_project.is_none()
         && app.download_destination.is_none()
         && app.fit_report.is_none()
         && app.edit.is_none()
