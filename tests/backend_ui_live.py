@@ -19,9 +19,10 @@ from terminal_smoke import read_until
 
 
 class Screen:
-    """Interpret the cursor-positioned diffs emitted by Ratatui at a fixed size."""
-    def __init__(self):
-        self.rows = [[" "] * 120 for _ in range(36)]
+    """Interpret the cursor-positioned diffs emitted by Ratatui."""
+    def __init__(self, columns=120, lines=36):
+        self.columns, self.lines = columns, lines
+        self.rows = [[" "] * columns for _ in range(lines)]
         self.row = self.col = 0
         self.buffer = ""
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -43,7 +44,7 @@ class Screen:
                         self.row = int(parts[0] or "1") - 1
                         self.col = int(parts[1] or "1") - 1 if len(parts) > 1 else 0
                     elif command == "J" and params == "2":
-                        self.rows = [[" "] * 120 for _ in range(36)]
+                        self.rows = [[" "] * self.columns for _ in range(self.lines)]
                     continue
                 self.buffer = self.buffer[2:]
                 continue
@@ -53,7 +54,7 @@ class Screen:
             elif char == "\n":
                 self.row += 1
             elif ord(char) >= 32:
-                if 0 <= self.row < 36 and 0 <= self.col < 120:
+                if 0 <= self.row < self.lines and 0 <= self.col < self.columns:
                     self.rows[self.row][self.col] = char
                 self.col += 1
 
