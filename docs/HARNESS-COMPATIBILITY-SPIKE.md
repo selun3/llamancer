@@ -25,6 +25,20 @@ Sources (living documentation, not version pins):
 - https://block.github.io/goose/
 - https://huggingface.co/docs/hub/en/agents-local
 
+## Version and executable evidence — 2026-11-29
+
+| Harness | Version selected from upstream | Executable evidence |
+| --- | --- | --- |
+| OpenCode V2 | npm `@opencode/cli@2.2.6` | Linux hosted CI ran the actual binary using the generated candidate config in a fresh home and project, with only loopback network access and tools denied. The fixture requires the exact requested model ID and returned `FIXTURE_OK`. |
+| Hermes Agent | [v0.23.5](https://github.com/NousResearch/hermes-agent/releases/tag/v0.23.5) | Pending |
+| Codex CLI | [rust-v0.172.0](https://github.com/openai/codex/releases/tag/rust-v0.172.0) | Pending |
+| Claude Code | [v2.1.332](https://github.com/anthropics/claude-code/releases/tag/v2.1.332) | Pending |
+| Aider | [v0.86.0](https://github.com/Aider-AI/aider/releases/tag/v0.86.0) | Pending |
+| Goose | [v1.61.1](https://github.com/aaif-goose/goose/releases/tag/v1.61.1) | Pending |
+| OpenClaw | [v2026.11.12](https://github.com/openclaw/openclaw/releases/tag/v2026.11.12) | Pending |
+
+The OpenCode evidence is limited to the [pinned text acceptance run](https://github.com/selun3/llamancer/actions/runs/46277101289). The shared fixture's own tests exercise fragmented tool arguments and the follow-up response. Executable tool dispatch, permission enforcement, session lifecycle, auxiliary routing and launch-time isolation need separate tests before enabling OpenCode from the UI. New adapters remain disabled.
+
 ## Proposed contract
 
 For each adapter record executable identity and version, configuration precedence, protocol and endpoint, selected model identifier, context/tool capability, credential mechanism, project directory, session and cancellation semantics, ownership, and separate evidence status for each feature. A discovered executable is not proof of compatibility.
@@ -51,4 +65,4 @@ Keep OMP default. Settings lists installed and candidate harnesses separately, w
 - [ ] Run small-model smoke tests and Kitty interaction on Linux; validate ROCm/Vulkan on Andromeda when available.
 - [ ] Produce ADR with go/no-go per adapter and cross-harness workflow.
 
-Initial evidence is documentary only. No harness binaries or paid provider calls were run in this spike.
+The version table records the source and extent of the evidence. No paid provider calls were used.
