@@ -321,10 +321,13 @@ mod tests {
         c.project_preferences.insert(first.clone(), pref.clone());
         let mut another = pref.clone();
         another.model = "/models/second.gguf".into();
-        c.project_preferences.insert(second.clone(), another.clone());
+        c.project_preferences
+            .insert(second.clone(), another.clone());
         assert_eq!(c.saved_project(&first), Some(&pref));
         assert_eq!(c.saved_project(&second), Some(&another));
-        assert!(c.saved_project(Path::new("/projects/first/child")).is_none());
+        assert!(c
+            .saved_project(Path::new("/projects/first/child"))
+            .is_none());
         c.project_preferences.remove(&first);
         assert!(c.saved_project(&first).is_none());
         assert_eq!(c.saved_project(&second), Some(&another));
