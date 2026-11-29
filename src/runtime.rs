@@ -836,8 +836,7 @@ impl Runtime {
         let explicit = self
             .app
             .config
-            .profiles
-            .get(&models::library::identity(group))
+            .stored_profile(&models::library::identity(group))
             .and_then(|p| p.agent_thinking);
         let suggested = self.app.config.effective_profile(group).agent_thinking;
         match self
@@ -859,13 +858,11 @@ impl Runtime {
             .as_ref()
             .ok_or_else(|| io::Error::other("Select a model"))?;
         let mut next = self.app.config.clone();
-        let profile = next
-            .profiles
-            .entry(models::library::identity(group))
-            .or_default();
+        let omp = next.default_agent == "omp";
+        let profile = next.stored_profile_mut(models::library::identity(group));
         match index {
             5 => {
-                if next.default_agent != "omp" {
+                if !omp {
                     return Err(io::Error::other(
                         "Thinking selector currently supports OMP only",
                     ));
@@ -954,7 +951,7 @@ impl Runtime {
                     .as_ref()
                     .ok_or_else(|| io::Error::other("Select a model"))?,
             );
-            next.profiles.entry(id).or_default().engine.context_size = profile.engine.context_size;
+            next.stored_profile_mut(id).engine.context_size = profile.engine.context_size;
         }
         self.persist(next)?;
         self.app.notice =
@@ -1164,7 +1161,7 @@ impl Runtime {
         Ok(())
     }
     /// Recall an exact saved model without restoring global settings or starting inference.
-    fn recall_project_model(&mut self, project: PathBuf) -> io::Result<()> {
+    fn recall_project_model(&mut self, project: PathBuf, restore_profile: bool) -> io::Result<()> {
         if self.scan.is_some() || self.mutation_active() {
             return Err(io::Error::other("Wait for model scan or file mutation"));
         }
@@ -1192,7 +1189,7 @@ impl Runtime {
                 "Saved model failed integrity audit; verify it first",
             ));
         }
-        let profile_changed = self.app.config.effective_profile(group) != saved.profile;
+        let profile_changed = !restore_profile && self.app.config.effective_profile(group) != saved.profile;
         let backend_changed = self.app.config.server_binary != saved.backend
             || self.app.config.device != saved.device;
         let agent_changed = saved
@@ -1200,6 +1197,9 @@ impl Runtime {
             .as_ref()
             .is_some_and(|h| h != &self.app.config.default_agent);
         let mut next = self.app.config.clone();
+        if restore_profile {
+            next.restore_project_profile(&project)?;
+        }
         next.project_dir = Some(project);
         self.persist(next)?;
         self.app.projects = None;
@@ -1212,7 +1212,11 @@ impl Runtime {
         if saved.harness.is_none() {
             self.app.launch_cursor = 1;
         }
-        self.app.notice = if profile_changed || backend_changed || agent_changed {
+        self.app.notice = if restore_profile && (backend_changed || agent_changed) {
+            "Project profile restored; backend/agent differ. Review before launching."
+        } else if restore_profile {
+            "Project profile restored without changing global model settings. Review and confirm launch."
+        } else if profile_changed || backend_changed || agent_changed {
             "Saved model selected; current backend/agent/profile differ. Review before launching."
         } else {
             "Saved model selected; review and confirm launch."
@@ -1444,10 +1448,7 @@ impl Runtime {
                     .as_ref()
                     .ok_or_else(|| io::Error::other("Select a model"))?;
                 let mut next = self.app.config.clone();
-                let profile = next
-                    .profiles
-                    .entry(models::library::identity(group))
-                    .or_default();
+                let profile = next.stored_profile_mut(models::library::identity(group));
                 if p.kind == Kind::Thinking {
                     profile.agent_thinking = *models::profile::thinking_options(group)
                         .get(p.cursor)
@@ -1809,7 +1810,7 @@ impl Runtime {
                     self.app.project_cursor =
                         (self.app.project_cursor + 1).min(projects.len().saturating_sub(1))
                 }
-                KeyCode::Char('r') => {
+                KeyCode::Char('r' | 'R') => {
                     let root = self
                         .app
                         .config
@@ -1820,7 +1821,7 @@ impl Runtime {
                         .get(self.app.project_cursor)
                         .ok_or_else(|| io::Error::other("No project selected"))?;
                     let project = crate::workspace::select(root, candidate)?;
-                    self.recall_project_model(project)?;
+                    self.recall_project_model(project, key.code == KeyCode::Char('R'))?;
                 }
                 KeyCode::Char('F') => {
                     let root = self
@@ -1844,6 +1845,7 @@ impl Runtime {
                     }
                     let mut next = self.app.config.clone();
                     next.project_preferences.remove(&project);
+                    next.project_profile_overrides.remove(&project);
                     self.persist(next)?;
                     self.app.notice =
                         "Saved project record forgotten; models and files unchanged".into();
@@ -2342,8 +2344,7 @@ impl Runtime {
             KeyCode::Enter => editor.input = Some(field.value(&editor.draft)),
             KeyCode::Char('s') => {
                 let mut next = self.app.config.clone();
-                next.profiles
-                    .insert(editor.id.clone(), editor.draft.clone());
+                *next.stored_profile_mut(editor.id.clone()) = editor.draft.clone();
                 self.persist(next)?;
                 self.app.profile_editor = None;
                 self.app.notice =
@@ -2640,8 +2641,7 @@ impl Runtime {
                     let draft = self
                         .app
                         .config
-                        .profiles
-                        .get(&id)
+                        .stored_profile(&id)
                         .cloned()
                         .unwrap_or_default();
                     self.app.profile_editor = Some(models::profile::Editor::new(id, draft));
@@ -2932,7 +2932,7 @@ impl Runtime {
         let mut plan = match c.default_agent.as_str() {
             "omp" => Native("omp").prepare(&c.endpoint, &model.id, cwd)?,
             "pi" => {
-                let context=model.context_limit().or_else(||self.app.candidates.iter().find(|group|crate::llama::router::id(group)==model.id).and_then(|group|c.profiles.get(&models::library::identity(group)).and_then(|p|p.engine.context_size).map(u64::from))).ok_or_else(||io::Error::other("Server did not report an active context size; use a configured model profile or pi-native"))?;
+                let context=model.context_limit().or_else(||self.app.candidates.iter().find(|group|crate::llama::router::id(group)==model.id).and_then(|group|c.stored_profile(&models::library::identity(group)).and_then(|p|p.engine.context_size).map(u64::from))).ok_or_else(||io::Error::other("Server did not report an active context size; use a configured model profile or pi-native"))?;
                 Pi {
                     root: &self.root,
                     context,
