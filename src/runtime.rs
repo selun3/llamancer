@@ -2912,6 +2912,25 @@ impl Runtime {
         if snapshot.router && !matches!(model.state(), "loaded" | "sleeping") {
             return Err(io::Error::other("Load the model first"));
         }
+        if s.owns_server() {
+            if let Some(group) = self
+                .app
+                .candidates
+                .iter()
+                .find(|g| s.is_single_model(g) || crate::llama::router::id(g) == model.id)
+            {
+                let matches = if snapshot.router {
+                    s.router_context_matches(group, c)
+                } else {
+                    s.profile_matches(group, c)
+                };
+                if !matches {
+                    return Err(io::Error::other(
+                        "Inference profile differs from the running server. Relaunch the model first.",
+                    ));
+                }
+            }
+        }
         if c.default_agent == "pi-native" && !snapshot.router {
             return Err(io::Error::other(
                 "Pi native integration requires router mode",
